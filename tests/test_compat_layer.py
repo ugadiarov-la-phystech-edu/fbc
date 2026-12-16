@@ -53,8 +53,9 @@ def test_resting_box_reports_half_depth_like_mujoco21(monkeypatch):
     model, data = _settled(BOX_ON_TABLE)
     compat.mj_forward(model, data)
     lowest = data.geom_xpos[1][2] - 0.025 - 0.4   # face-to-face: penetration of the block
-    assert data.ncon == 4
-    np.testing.assert_allclose(data.contact.dist[:4], 0.5 * lowest, rtol=1e-6)
+    # 4 corners, and depending on rounding a 5th at the table's corner (as on 2.1)
+    assert data.ncon in (4, 5)
+    np.testing.assert_allclose(data.contact.dist[:data.ncon], 0.5 * lowest, rtol=0, atol=1e-9)
 
 
 def test_boxbox_emulation_switch(monkeypatch):
@@ -65,11 +66,12 @@ def test_boxbox_emulation_switch(monkeypatch):
     assert on < off   # half the reported depth: the block settles twice as deep
 
 
-def test_rebuilt_contact_rows_match_mujoco_for_the_same_depth():
-    """Rows rebuilt for the halved depth equal MuJoCo's own rows for a box at that depth."""
+def test_rows_for_restored_contacts_match_mujoco_for_the_same_depth(monkeypatch):
+    """Rows MuJoCo builds for the restored half depth equal its rows for a box at that depth."""
+    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", False)   # settle flat
     model, data = _settled(BOX_ON_TABLE)
     mujoco.mj_forward(model, data)
-    assert mujoco21_constraints.restore_boxbox_depth(model, data)
+    assert mujoco21_constraints.restore_contacts(model, data)
     rebuilt = {f: getattr(data, f)[:data.nefc].copy() for f in ("efc_pos", "efc_KBIP", "efc_R", "efc_D", "efc_aref")}
     # Lift the block by the depth the emulation removed: MuJoCo then builds rows of that depth.
     data.qpos[2] -= data.contact.dist[0]
@@ -77,6 +79,56 @@ def test_rebuilt_contact_rows_match_mujoco_for_the_same_depth():
     np.testing.assert_allclose(data.efc_pos[:data.nefc], rebuilt["efc_pos"], rtol=1e-9, atol=1e-12)
     for f in ("efc_KBIP", "efc_R", "efc_D", "efc_aref"):
         np.testing.assert_allclose(getattr(data, f)[:data.nefc], rebuilt[f], rtol=1e-6, err_msg=f)
+
+
+STACKED = """
+<mujoco>
+  <worldbody>
+    <body pos="0 0 0"><freejoint/><geom type="box" size=".045 .045 .045"/></body>
+    <body pos="0 0 .06"><freejoint/><geom type="box" size=".045 .045 .045"/></body>
+  </worldbody>
+</mujoco>"""
+
+
+@pytest.mark.parametrize("emulate", [True, False])
+def test_coinciding_faces_repeat_corners_like_mujoco21(monkeypatch, emulate):
+    """2.1's collider repeats corners of two equal blocks stacked into each other (which
+    ones depends on rounding: tests/fbc_testlib/probes_collision.py has 2.1's sets)."""
+    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", emulate)
+    model = mujoco.MjModel.from_xml_string(STACKED)
+    data = mujoco.MjData(model)
+    compat.mj_forward(model, data)
+    assert data.ncon > 4 if emulate else data.ncon == 4
+    assert len({tuple(p) for p in data.contact.pos[:data.ncon].round(12)}) == 4
+    assert data.nefc == 4 * data.ncon   # condim 3, pyramidal: 4 rows per contact
+    np.testing.assert_allclose(data.contact.dist[:data.ncon], -0.03 / (2 if emulate else 1), atol=1e-12)
+
+
+CAPSULES = """
+<mujoco>
+  <worldbody>
+    <body><freejoint/><geom type="capsule" size=".02" fromto="0 -.1 0 0 .1 0" margin=".001"/></body>
+    <body><freejoint/><geom type="capsule" size=".02" fromto="-.1 0 .04 .1 0 .04" margin=".001"/></body>
+  </worldbody>
+</mujoco>"""
+
+
+@pytest.mark.parametrize("emulate", [False, True])
+@pytest.mark.parametrize("gap, contacts", [(0.0015, 0), (0.0005, 1)])
+def test_contact_margin_is_the_larger_geom_margin_like_mujoco21(monkeypatch, emulate, gap, contacts):
+    """4.1 adds the two margins (contacts from 2 mm here); 2.1 took the larger (1 mm)."""
+    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", emulate)
+    model = mujoco.MjModel.from_xml_string(CAPSULES)
+    data = mujoco.MjData(model)
+    data.qpos[9] += gap    # the upper capsule's z: surfaces this far apart
+    mujoco.mj_forward(model, data)
+    assert data.ncon == 1 and data.contact.includemargin[0] == 0.002   # MuJoCo 4.1 alone
+    compat.mj_forward(model, data)
+    assert data.ncon == contacts
+    if contacts:
+        np.testing.assert_allclose(data.contact.dist[0], gap)
+        assert data.contact.includemargin[0] == 0.001 and data.contact.exclude[0] == 0
+        assert data.nefc == 4
 
 
 def test_weld_rows_regularised_with_the_translational_weight(monkeypatch):

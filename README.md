@@ -26,10 +26,11 @@ mujoco-py, are not ported.
 How close the port is to mujoco-py 2.1, and what still differs, is measured by the test
 suite and summarised in [tests/PARITY.md](tests/PARITY.md).
 
-MuJoCo 2.1 reported half the depth of face-to-face box contacts (a bug fixed in 3.4.0),
-so its blocks sat twice as deep in the table and in each other. By default the port
-does not reproduce this: blocks rest at the correct depth, a few tenths of a millimetre
-higher than in 2.1, and env steps are 2-3x faster. Set
+MuJoCo 2.1's box-box collider reported half the depth of face-to-face contacts (a bug
+fixed in 3.4.0), so its blocks sat twice as deep in the table and in each other, and it
+produced other contact points than later versions. By default the port does not
+reproduce this: blocks rest at the correct depth, a few tenths of a millimetre higher
+than in 2.1, and env steps are 2-3x faster. Set
 `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` in the environment when results must match
 mujoco-py 2.1 as closely as possible, for example to evaluate policies trained with it.
 Set it before starting Python: subprocesses inherit it. (Setting
@@ -43,7 +44,7 @@ recorded with mujoco-py 2.1 (`tests/record_goldens.py`, run under the original c
 differ from 2.1 for a known reason are reported as expected failures, with the reason;
 which ones depends on `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH` (see
 `tests/fbc_testlib/tolerances.py`). `tests/test_boxbox_off_pinned.py` pins the default
-behaviour (emulation off) to the port's own recorded output, so its 12 tests fail when
+behaviour (emulation off) to the port's own recorded output, so its 13 tests fail when
 the emulation is turned on.
 
 ## Docker Build

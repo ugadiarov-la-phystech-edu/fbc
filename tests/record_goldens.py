@@ -8,7 +8,7 @@ Inputs (simulator states that only the reference can produce) are generated firs
 then every probe is run and its output stored in ``tests/golden``.
 
 With ``--pin-boxbox-off`` it runs under the MuJoCo 4.1 port instead, with the box-box
-depth emulation off, and stores the output of the probes that then differ from 2.1
+emulation off, and stores the output of the probes that then differ from 2.1
 (``tolerances.BOXBOX_DEPTH_DIFFERENCES``) in ``tests/golden/port_boxbox_off``, which
 ``test_boxbox_off_pinned.py`` compares against.
 """
@@ -35,7 +35,7 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("filters", nargs="*", help="record only names containing one of these")
     parser.add_argument("--pin-boxbox-off", action="store_true",
-                        help="record the port's own output with the box-box depth emulation off")
+                        help="record the port's own output with the box-box emulation off")
     args = parser.parse_args(argv)
     registry.load_all()
 

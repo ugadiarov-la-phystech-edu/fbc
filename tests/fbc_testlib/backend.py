@@ -70,7 +70,7 @@ STATE_FIELDS = ("qpos", "qvel", "act", "ctrl", "mocap_pos", "mocap_quat",
 
 
 def boxbox_depth_emulated():
-    """Whether the port reproduces 2.1's half-depth box contacts (always true on 2.1)."""
+    """Whether the port reproduces 2.1's box-box contacts (always true on 2.1)."""
     return IS_REFERENCE or compat.EMULATE_MUJOCO21_BOXBOX_DEPTH
 
 
@@ -86,6 +86,13 @@ def load_model(path):
     if IS_REFERENCE:
         return mujoco_py.MjSim(mujoco_py.load_model_from_path(str(path)))
     return compat.MjSim(compat.load_model_from_path(str(path)))
+
+
+def load_xml(xml):
+    """A simulation of an MJCF string, as the package under test loads one."""
+    if IS_REFERENCE:
+        return mujoco_py.MjSim(mujoco_py.load_model_from_xml(xml))
+    return compat.MjSim(compat.load_model_from_xml(xml))
 
 
 def _copy(value, dtype=None):

@@ -29,7 +29,7 @@ def flatten(obj, prefix=""):
 
 def boxbox_off_name(name):
     """Golden name of the port's own output for probe ``name``, recorded with the
-    box-box depth emulation off (pinned for regression tests)."""
+    box-box emulation off (pinned for regression tests)."""
     return f"port_boxbox_off/{name}"
 
 

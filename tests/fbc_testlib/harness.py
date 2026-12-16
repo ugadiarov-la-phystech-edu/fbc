@@ -51,7 +51,7 @@ def check_pinned_boxbox_off(name):
     _, results = evaluate(name, golden_name, tolerances.BOXBOX_OFF_PINNED, goldens.compare)
     if not all(r.ok for r in results):
         if backend.boxbox_depth_emulated():
-            hint = ("\nThe box-box depth emulation is on (FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1); "
+            hint = ("\nThe box-box emulation is on (FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1); "
                     "it changes this behaviour by design.")
         else:
             hint = ("\nThe pinned output is valid for the machine and MuJoCo build that recorded "

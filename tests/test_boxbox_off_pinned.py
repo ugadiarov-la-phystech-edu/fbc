@@ -1,6 +1,6 @@
-"""Port only: the current behaviour with the box-box depth emulation off (the default).
+"""Port only: the current behaviour with the box-box emulation off (the default).
 
-Without the emulation, 12 probes differ from MuJoCo 2.1 (their expected failures and
+Without the emulation, 13 probes differ from MuJoCo 2.1 (their expected failures and
 reasons are in ``tolerances.BOXBOX_DEPTH_DIFFERENCES``). Here the same probes are
 compared with the port's own output, recorded with the emulation off
 (``record_goldens.py --pin-boxbox-off``), so any change to that behaviour fails.

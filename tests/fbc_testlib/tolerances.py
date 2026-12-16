@@ -9,10 +9,10 @@ override is explained in tests/PARITY.md.
 from fbc_testlib import backend
 from fbc_testlib.goldens import EXACT, Policy, Tol
 
-# Contacts differ where MuJoCo 4.1's colliders generate other points than 2.1's
-# (plane-mesh: 4 points instead of 3; box-box edge-edge contacts). Solver internals
-# (qacc, qacc_warmstart) react to that much more strongly than positions.
-_CONTACT_COUNTS = (("*/ncon", Tol(atol=10)), ("*/contacts/count", Tol(atol=4)))
+# Contacts differ where MuJoCo 4.1's plane-mesh collider generates other points than
+# 2.1's (4 instead of 3 for the floor under the robot's base). Solver internals (qacc,
+# qacc_warmstart) react to that much more strongly than positions.
+_CONTACT_COUNTS = (("*/ncon", Tol(atol=2)), ("*/contacts/count", Tol(atol=2)))
 
 PORT_POLICIES = {
     "pure": Policy(EXACT),
@@ -21,6 +21,8 @@ PORT_POLICIES = {
         ("mesh_aabb/*", Tol(atol=1e-7)), ("mesh_geom_size", Tol(atol=1e-6)),
         ("vis/stat/*", Tol(atol=1e-7, rtol=1e-7)))),
     "kinematics": Policy(Tol(atol=1e-9, rtol=1e-7)),
+    # box-box contacts: the emulation transcribes 2.1's collider, so only round-off remains
+    "collision": Policy(Tol(atol=1e-12)),
     "init": Policy(Tol(atol=1e-6), overrides=(
         ("*qacc_warmstart", Tol(atol=2.0)),
         ("*qpos", Tol(atol=5e-4)),
@@ -28,9 +30,9 @@ PORT_POLICIES = {
         ("*height_offset", Tol(atol=1.5e-4)), ("*initial_gripper_xpos", Tol(atol=1.5e-4)),
         ("reset*/goal", Tol(atol=1.5e-4)), ("reset*/obs/*", Tol(atol=1.5e-4)))),
     "step": Policy(Tol(atol=1e-6), overrides=_CONTACT_COUNTS + (
-        ("*/qacc", Tol(atol=200.0)),
-        ("*/qpos", Tol(atol=5e-4)),
-        ("*/qvel", Tol(atol=0.3)))),
+        ("*/qacc", Tol(atol=4.0)),
+        ("*/qpos", Tol(atol=1.5e-5)),
+        ("*/qvel", Tol(atol=6e-3)))),
     "env_step": Policy(Tol(atol=1e-5), overrides=(
         ("*/qacc_warmstart", Tol(atol=300.0)),
         ("*/qpos", Tol(atol=2e-2)),
@@ -56,7 +58,7 @@ PORT_POLICIES = {
         ("full_state_after/qvel", Tol(atol=5e-3)))),
     "api": Policy(EXACT, overrides=(
         # FetchSlide starts with the fingers pressed into the table (box-box contacts):
-        # 3.3e-4 with the box-box depth emulation, 3.3e-3 without.
+        # 3.3e-4 with the box-box emulation, 3.3e-3 without.
         ("slide/phys/*", Tol(atol=7e-3)),
         ("*phys/*", Tol(atol=5e-4)))),
 }
@@ -66,10 +68,11 @@ PORT_POLICIES = {
 KNOWN_PORT_DIFFERENCES = {}
 
 # Further differences while mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH is off (the
-# default; FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1 turns it on). MuJoCo 2.1 reported half
-# the depth of face-to-face box contacts, so its blocks sank twice as deep into the
-# table and into each other. Without the emulation they rest at MuJoCo 4.1's correct
-# depth, a few tenths of a millimetre higher, and contacts push back harder. The
+# default; FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1 turns it on). MuJoCo 2.1's box-box
+# collider reported half the depth of face-to-face contacts, so its blocks sank twice as
+# deep into the table and into each other, and it made other contact points. Without the
+# emulation they rest at MuJoCo 4.1's correct depth, a few tenths of a millimetre higher,
+# and contacts push back harder. The
 # numbers are the measured deviations (tolerances in brackets).
 BOXBOX_DEPTH_DIFFERENCES = {
     "init_n1": "the block rests 0.19 mm higher, so height_offset, the sampled "
@@ -82,10 +85,10 @@ BOXBOX_DEPTH_DIFFERENCES = {
                "reset observation differ by 4.4e-4 m [1.5e-4] and the settled qpos by 2.1e-3 [5e-4]",
     "step_raw_stack2": "in states from a scripted 2-block stack the contact depths "
                        "differ (min_dist by 1.5e-2 [1e-6]), so one physics step changes qacc by "
-                       "334 [200] and qvel by 0.65 [0.3]",
+                       "334 [4], qvel by 0.65 [6e-3] and qpos by 4.9e-4 [1.5e-5]",
     "step_raw_stack3": "in states from a scripted 3-block stack the contact depths "
                        "differ (min_dist by 1.1e-3 [1e-6]), so one physics step changes qacc by "
-                       "214 [200] and qvel by 0.42 [0.3]",
+                       "214 [4], qvel by 0.42 [6e-3] and qpos by 2.9e-4 [1.5e-5]",
     "step_raw_random3": "blocks resting on the table report their full contact depth "
                         "(min_dist differs by 3.1e-4 [1e-6]); qpos and qvel still match",
     "step_env_stack2": "one env step from 2-block stacking states moves the blocks "
@@ -99,7 +102,9 @@ BOXBOX_DEPTH_DIFFERENCES = {
     "task_n3_tower_s2": "the scripted controller still builds the tower, but at "
                         "step 260 instead of 228 [5 steps], so rewards agree on 83% of steps [95%]",
     "task_n3_multi_s2": "the scripted controller still completes the task, but at "
-                        "step 239 instead of 224 [5 steps], so rewards agree on 89% of steps [95%]",
+                        "step 241 instead of 224 [5 steps], so rewards agree on 88% of steps [95%]",
+    "collision_boxbox": "MuJoCo 4.1's own box-box collider: full depth, no repeated "
+                        "corners, other edge-edge points (counts differ by up to 5)",
 }
 
 
@@ -119,7 +124,7 @@ def known_difference(name):
     if name in KNOWN_PORT_DIFFERENCES:
         return KNOWN_PORT_DIFFERENCES[name]
     if name in BOXBOX_DEPTH_DIFFERENCES and not backend.boxbox_depth_emulated():
-        return "2.1's half-depth box contacts are not emulated: " + BOXBOX_DEPTH_DIFFERENCES[name]
+        return "2.1's box-box contacts are not emulated: " + BOXBOX_DEPTH_DIFFERENCES[name]
     return None
 
 

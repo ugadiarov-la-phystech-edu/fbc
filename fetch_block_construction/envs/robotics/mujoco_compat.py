@@ -106,12 +106,13 @@ def _env_flag(name):
     raise ValueError(f"{name}={os.environ[name]!r}: expected 1/0, true/false, yes/no or on/off")
 
 
-# MuJoCo 2.1 reported half the depth of face-to-face box contacts, so its blocks sat
-# twice as deep in the table and in each other (see mujoco21_constraints). Reproducing
-# that costs about 0.1 ms per physics step in Python (2-3x slower env steps), so it is
-# off by default and blocks rest at MuJoCo 4.1's correct depth. Turn it on with the
-# environment variable FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1 when results must match
-# mujoco-py 2.1 as closely as possible. Setting this attribute instead affects only the
+# MuJoCo 2.1's box-box collider reported half the depth of face-to-face contacts, so its
+# blocks sat twice as deep in the table and in each other, and it made other contact
+# points where faces coincide or edges cross (see mujoco21_boxbox). Reproducing its
+# contacts runs that collider in Python on every physics step (several times slower env
+# steps), so it is off by default and blocks rest at MuJoCo 4.1's correct depth. Turn it
+# on with the environment variable FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1 when results must
+# match mujoco-py 2.1 as closely as possible. Setting this attribute instead affects only the
 # current process: workers that import the module afresh (spawn / forkserver, e.g.
 # gym's AsyncVectorEnv on macOS) read the environment variable again.
 EMULATE_MUJOCO21_BOXBOX_DEPTH = _env_flag("FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH")
@@ -151,8 +152,8 @@ def _update_inputs(model, data):
 def mj_forward(model, data):
     """MuJoCo 2.1's mj_forward on MuJoCo 4.1.
 
-    Inputs are updated in place, weld and box-box constraint rows are rebuilt as 2.1
-    built them (``mujoco21_constraints``), and the warm start is set to the result.
+    Inputs are updated in place, weld rows and box-box contacts are restored as 2.1
+    made them (``mujoco21_constraints``), and the warm start is set to the result.
     """
     _update_inputs(model, data)
     mujoco.mj_forward(model, data)
@@ -165,12 +166,12 @@ def mj_forward(model, data):
 def mj_step(model, data):
     """MuJoCo 2.1's mj_step on MuJoCo 4.1.
 
-    Constraint rows are built in mj_step1 and solved in mj_step2, so they are rebuilt in
-    between. mj_step2 cannot run RK4: that integrator gets plain mujoco.mj_step.
+    Contacts and constraint rows are made in mj_step1 and solved in mj_step2, so they are
+    restored in between. mj_step2 cannot run RK4: that integrator gets plain mujoco.mj_step.
     """
     _update_inputs(model, data)
     if model.opt.integrator == _RK4:
-        warnings.warn("RK4: MuJoCo 2.1's weld and box-box constraint rows are not restored",
+        warnings.warn("RK4: MuJoCo 2.1's weld rows and box-box contacts are not restored",
                       stacklevel=2)
         mujoco.mj_step(model, data)
         return
