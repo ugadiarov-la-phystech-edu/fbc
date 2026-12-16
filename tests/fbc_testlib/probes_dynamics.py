@@ -4,6 +4,7 @@ import numpy as np
 from fbc_testlib import backend, goldens, scenarios
 from fbc_testlib.goldens import KeyResult, Tol
 from fbc_testlib.registry import register, register_inputs
+from fetch_block_construction.envs.robotics import rotations
 
 # --------------------------------------------------------------------------------------
 # Construction and reset
@@ -139,14 +140,36 @@ def step_env(source):
     return out
 
 
-def _step_inputs_fn(source):
-    return lambda: generate_step_states(source)
+def _split_block_rotations(flat):
+    """Replace each observation by its non-rotation entries plus block rotation matrices.
+
+    Blocks report orientation as Euler angles, which jump by up to 2*pi between nearly
+    equal rotations (wrap-around, gimbal flips); as matrices they compare smoothly.
+    """
+    out = {}
+    for key, value in flat.items():
+        if not key.endswith("observation") or value.dtype.kind != "f":
+            out[key] = value
+            continue
+        num_blocks = (value.shape[-1] - scenarios.OBS_ROBOT) // scenarios.OBS_BLOCK
+        rot = np.zeros(value.shape[-1], dtype=bool)
+        for i in range(num_blocks):
+            start = scenarios.OBS_ROBOT + scenarios.OBS_BLOCK * i + 6
+            rot[start:start + 3] = True
+        out[key] = value[..., ~rot]
+        euler = value[..., rot].reshape(value.shape[:-1] + (num_blocks, 3))
+        out[key + "_block_rotmat"] = rotations.euler2mat(euler)
+    return out
+
+
+def compare_observations(actual, golden, policy):
+    return goldens.compare(_split_block_rotations(actual), _split_block_rotations(golden), policy)
 
 
 for _src in STEP_SOURCES:
-    register_inputs(f"step_{_src}", _step_inputs_fn(_src))
+    register_inputs(f"step_{_src}", lambda s=_src: generate_step_states(s))
     register(f"step_raw_{_src}", "step", lambda s=_src: step_raw(s))
-    register(f"step_env_{_src}", "env_step", lambda s=_src: step_env(s))
+    register(f"step_env_{_src}", "env_step", lambda s=_src: step_env(s), compare=compare_observations)
 
 
 # --------------------------------------------------------------------------------------
@@ -182,7 +205,7 @@ def rollout(name):
 
 
 for _name, (_cat, *_rest) in ROLLOUTS.items():
-    register(f"rollout_{_name}", _cat, lambda n=_name: rollout(n))
+    register(f"rollout_{_name}", _cat, lambda n=_name: rollout(n), compare=compare_observations)
 
 
 # --------------------------------------------------------------------------------------

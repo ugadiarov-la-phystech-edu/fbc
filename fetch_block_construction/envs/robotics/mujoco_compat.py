@@ -7,9 +7,9 @@ the subset of its API they (and code built on them) use, with mujoco-py's semant
 * ``sim.model`` and ``sim.data`` with name lookups (``*_name2id``, ``*_names``) and
   accessors (``get_site_xpos``, ``get_joint_qpos``, ...) returning views where
   mujoco-py returns views
-* ``sim.step()`` / ``sim.forward()`` behaving like MuJoCo 2.1 where it matters:
-  mocap quaternions are normalised in place, ``mj_forward`` refreshes the solver warm
-  start, and MuJoCo warnings raise :class:`MujocoException` after the substeps
+* ``sim.step()`` / ``sim.forward()`` behaving like MuJoCo 2.1 (see ``mj_step`` and
+  ``mj_forward`` below), with MuJoCo warnings raised as :class:`MujocoException`
+  after the substeps
 * ``sim.get_state()`` / ``sim.set_state()`` with :class:`MjSimState`
 * offscreen ``sim.render(width, height, camera_name=..., depth=..., segmentation=...)``
   returning the same bottom-up image layout as mujoco-py
@@ -21,6 +21,7 @@ import copy
 import math
 import os
 import threading
+import warnings
 from collections import namedtuple
 from numbers import Number
 
@@ -33,14 +34,12 @@ if "MUJOCO_GL" not in os.environ and not os.environ.get("DISPLAY") and os.name =
 
 import mujoco  # noqa: E402
 
-from fetch_block_construction.envs.robotics import mujoco21_contacts  # noqa: E402
-
-_EQ_WELD = int(mujoco.mjtEq.mjEQ_WELD)
+from fetch_block_construction.envs.robotics import mujoco21_constraints  # noqa: E402
 
 __all__ = [
     "MujocoException", "const", "load_model_from_path", "load_model_from_xml", "MjSim",
     "MjSimState", "PyMjModel", "PyMjData", "MjRenderContextOffscreen", "MjViewer",
-    "set_weld_relpose", "apply_mujoco21_weld_weights", "mj_forward", "mj_step",
+    "set_weld_relpose", "mj_forward", "mj_step",
 ]
 
 
@@ -58,7 +57,6 @@ def _build_const():
         for member in getattr(enum, "__members__", {}).values():
             key = member.name[2:] if member.name.startswith("mj") else member.name
             names.setdefault(key, int(member.value))
-    names.update(FONTSCALE_150=int(mujoco.mjtFontScale.mjFONTSCALE_150))
     return type("const", (), names)
 
 
@@ -91,77 +89,79 @@ _WELD_AUTO_RELPOSE = 11
 
 
 # --------------------------------------------------------------------------------------
-# Loading
+# Physics: MuJoCo 2.1's mj_forward and mj_step
 # --------------------------------------------------------------------------------------
-
-def apply_mujoco21_weld_weights(model):
-    """Give weld constraints the softness they had in MuJoCo 2.1.
-
-    A constraint row's regulariser is ``R = (1 - d) / d * A`` where ``A`` approximates the
-    row's inverse inertia from ``body_invweight0``. MuJoCo 2.1 used the translational
-    weight ``body_invweight0[:, 0]`` for all six rows of a weld; later versions use the
-    rotational weight ``[:, 1]`` for the three rotational rows, which made this model's
-    mocap weld about 16x softer in rotation. Copying the translational weight into the
-    rotational slot of every welded body restores 2.1's rows. In MuJoCo 4.1 only weld
-    rows read that slot for this model's bodies (their contacts use condim <= 4).
-    """
-    raw = model._model if isinstance(model, PyMjModel) else model
-    for i in range(raw.neq):
-        if raw.eq_type[i] != mujoco.mjtEq.mjEQ_WELD:
-            continue
-        for body in (raw.eq_obj1id[i], raw.eq_obj2id[i]):
-            raw.body_invweight0[body, 1] = raw.body_invweight0[body, 0]
-
-
-def _restore_mujoco21_weld_aref(model, data):
-    """Give weld rows MuJoCo 2.1's reference acceleration; return whether any row changed.
-
-    2.1 used ``aref = -B * vel - K * imp * pos`` for every constraint row. Later versions
-    add a velocity-dependent (Coriolis-like) term to weld rows only, with no option to
-    turn it off; it changes this model's mocap-driven gripper motion noticeably.
-    """
-    if not data.ne:   # equality rows come first in the efc arrays
-        return False
-    rows = np.flatnonzero(model.eq_type[data.efc_id[:data.ne]] == _EQ_WELD)
-    if not rows.size:
-        return False
-    k, b, imp = data.efc_KBIP[rows, 0], data.efc_KBIP[rows, 1], data.efc_KBIP[rows, 2]
-    data.efc_aref[rows] = -b * data.efc_vel[rows] - k * imp * (data.efc_pos[rows] - data.efc_margin[rows])
-    return True
-
 
 # Reproducing 2.1's box-box contact depth costs roughly 0.1 ms per physics step in
 # Python. Set to False to trade that part of the parity for speed.
 EMULATE_MUJOCO21_BOXBOX_DEPTH = True
 
+_DSBL_CLAMPCTRL = int(mujoco.mjtDisableBit.mjDSBL_CLAMPCTRL)
+_DSBL_WARMSTART = int(mujoco.mjtDisableBit.mjDSBL_WARMSTART)
+_RK4 = int(mujoco.mjtIntegrator.mjINT_RK4)
 
-def _restore_mujoco21_constraints(model, data):
-    """Constraint rows as MuJoCo 2.1 built them; return whether any row changed."""
-    weld = _restore_mujoco21_weld_aref(model, data)
-    boxbox = EMULATE_MUJOCO21_BOXBOX_DEPTH and mujoco21_contacts.restore_boxbox_depth(model, data)
-    return weld or boxbox
+
+def _update_inputs(model, data):
+    """Input changes MuJoCo 2.1 made in place and later versions make on copies.
+
+    2.1's mj_kinematics normalised ``mocap_quat`` and its mj_fwdActuation clipped
+    ``ctrl`` to ``ctrlrange``; both now happen only internally. The simulation is the
+    same either way, but code reading these arrays back sees 2.1's values.
+    """
+    if model.nu and not model.opt.disableflags & _DSBL_CLAMPCTRL:
+        limited = model.actuator_ctrllimited
+        rng = model.actuator_ctrlrange
+        if limited.all():
+            np.clip(data.ctrl, rng[:, 0], rng[:, 1], out=data.ctrl)
+        elif limited.any():
+            limited = limited.astype(bool)
+            data.ctrl[limited] = np.clip(data.ctrl[limited], rng[limited, 0], rng[limited, 1])
+    # 2.1's mju_normalize4, by hand: mujoco.mju_normalize4 now skips quaternions whose
+    # norm is already within mjMINVAL of 1, which 2.1 rescaled.
+    for quat in data.mocap_quat:
+        w, x, y, z = quat.tolist()
+        norm = math.sqrt(w * w + x * x + y * y + z * z)
+        if norm < mujoco.mjMINVAL:
+            quat[:] = (1.0, 0.0, 0.0, 0.0)
+        else:
+            inv = 1 / norm
+            quat[:] = (w * inv, x * inv, y * inv, z * inv)
 
 
 def mj_forward(model, data):
-    """mujoco.mj_forward with MuJoCo 2.1's weld and box-box constraint rows."""
+    """MuJoCo 2.1's mj_forward on MuJoCo 4.1.
+
+    Inputs are updated in place, weld and box-box constraint rows are rebuilt as 2.1
+    built them (``mujoco21_constraints``), and the warm start is set to the result.
+    """
+    _update_inputs(model, data)
     mujoco.mj_forward(model, data)
-    if _restore_mujoco21_constraints(model, data):
+    if mujoco21_constraints.restore(model, data, EMULATE_MUJOCO21_BOXBOX_DEPTH):
         mujoco.mj_forwardSkip(model, data, mujoco.mjtStage.mjSTAGE_VEL, 0)
+    if not model.opt.disableflags & _DSBL_WARMSTART:
+        data.qacc_warmstart[:] = data.qacc
 
 
 def mj_step(model, data):
-    """mujoco.mj_step with MuJoCo 2.1's weld and box-box constraint rows.
+    """MuJoCo 2.1's mj_step on MuJoCo 4.1.
 
-    Constraint rows are built in mj_step1 and solved in mj_step2, so they are patched
-    in between. mj_step2 cannot run RK4, which then falls back to plain mj_step.
+    Constraint rows are built in mj_step1 and solved in mj_step2, so they are rebuilt in
+    between. mj_step2 cannot run RK4: that integrator gets plain mujoco.mj_step.
     """
-    if model.opt.integrator == mujoco.mjtIntegrator.mjINT_RK4:
+    _update_inputs(model, data)
+    if model.opt.integrator == _RK4:
+        warnings.warn("RK4: MuJoCo 2.1's weld and box-box constraint rows are not restored",
+                      stacklevel=2)
         mujoco.mj_step(model, data)
         return
     mujoco.mj_step1(model, data)
-    _restore_mujoco21_constraints(model, data)
+    mujoco21_constraints.restore(model, data, EMULATE_MUJOCO21_BOXBOX_DEPTH)
     mujoco.mj_step2(model, data)
 
+
+# --------------------------------------------------------------------------------------
+# Loading
+# --------------------------------------------------------------------------------------
 
 def load_model_from_path(path):
     """Load an MJCF (.xml) or binary (.mjb) model, as mujoco_py.load_model_from_path."""
@@ -175,7 +175,6 @@ def load_model_from_path(path):
             raise RuntimeError("Unrecognized extension for %s. Expected .xml or .mjb" % path)
     except ValueError as exc:
         raise Exception("Failed to load XML file: %s. mj_loadXML error: %s" % (path, exc)) from exc
-    apply_mujoco21_weld_weights(model)
     return PyMjModel(model)
 
 
@@ -185,7 +184,6 @@ def load_model_from_xml(xml_string):
         model = mujoco.MjModel.from_xml_string(xml_string)
     except ValueError as exc:
         raise Exception("Failed to load XML: %s" % exc) from exc
-    apply_mujoco21_weld_weights(model)
     return PyMjModel(model)
 
 
@@ -223,19 +221,16 @@ class PyMjModel:
         object.__setattr__(self, "_model", model)
         object.__setattr__(self, "_name2id", {})
         object.__setattr__(self, "_id2name", {})
+        lookups = {}
         for kind, objtype in _OBJ_TYPES.items():
-            n = int(getattr(model, _COUNTS[kind]))
-            id2name = {i: None for i in range(n)}
-            name2id = {}
-            for i in range(n):
-                name = mujoco.mj_id2name(model, objtype, i)
-                if name:
-                    name2id[name] = i
-                    id2name[i] = name
-            self._name2id[kind] = name2id
+            id2name = [mujoco.mj_id2name(model, objtype, i) or None
+                       for i in range(int(getattr(model, _COUNTS[kind])))]
             self._id2name[kind] = id2name
-            object.__setattr__(self, f"{kind}_names",
-                               tuple(id2name[i] for i in sorted(name2id.values())))
+            self._name2id[kind] = {name: i for i, name in enumerate(id2name) if name}
+            object.__setattr__(self, f"{kind}_names", tuple(name for name in id2name if name))
+            lookups[f"{kind}_name2id"] = lambda obj_name, k=kind: self._lookup_id(k, obj_name)
+            lookups[f"{kind}_id2name"] = lambda obj_id, k=kind: self._lookup_name(k, obj_id)
+        object.__setattr__(self, "_lookups", lookups)
 
     @property
     def ptr(self):
@@ -243,11 +238,9 @@ class PyMjModel:
 
     def __getattr__(self, name):
         # Only reached when normal lookup fails: name lookups, then the raw model.
-        for kind in _OBJ_TYPES:
-            if name == f"{kind}_name2id":
-                return lambda obj_name, k=kind: self._lookup_id(k, obj_name)
-            if name == f"{kind}_id2name":
-                return lambda obj_id, k=kind: self._lookup_name(k, obj_id)
+        lookup = self._lookups.get(name)
+        if lookup is not None:
+            return lookup
         return _none_if_empty(getattr(self._model, name))
 
     def __setattr__(self, name, value):
@@ -263,22 +256,22 @@ class PyMjModel:
         return self._name2id[kind][name]
 
     def _lookup_name(self, kind, obj_id):
-        if obj_id not in self._id2name[kind]:
+        if not 0 <= obj_id < len(self._id2name[kind]):
             raise ValueError("No %s with id %d exists." % (kind, obj_id))
         return self._id2name[kind][obj_id]
 
-    def get_joint_qpos_addr(self, name):
-        """Int address for 1-dof joints, else a (start, end) tuple, as in mujoco-py."""
+    def _joint_addr(self, name, adr_field, dims):
         joint_id = self.joint_name2id(name)
-        addr = int(self._model.jnt_qposadr[joint_id])
-        ndim = _QPOS_DIM.get(int(self._model.jnt_type[joint_id]), 1)
+        addr = int(getattr(self._model, adr_field)[joint_id])
+        ndim = dims.get(int(self._model.jnt_type[joint_id]), 1)
         return addr if ndim == 1 else (addr, addr + ndim)
 
+    def get_joint_qpos_addr(self, name):
+        """Int address for 1-dof joints, else a (start, end) tuple, as in mujoco-py."""
+        return self._joint_addr(name, "jnt_qposadr", _QPOS_DIM)
+
     def get_joint_qvel_addr(self, name):
-        joint_id = self.joint_name2id(name)
-        addr = int(self._model.jnt_dofadr[joint_id])
-        ndim = _QVEL_DIM.get(int(self._model.jnt_type[joint_id]), 1)
-        return addr if ndim == 1 else (addr, addr + ndim)
+        return self._joint_addr(name, "jnt_dofadr", _QVEL_DIM)
 
     def get_xml(self):
         import tempfile
@@ -317,25 +310,21 @@ class PyMjData:
         return self._data.efc_pos[self._data.ne:self._data.nefc]
 
     # -- Jacobians: flat (3 * nv,) arrays, as mujoco-py returns them ----------------------
-    def _jac(self, fn, obj_id, jacp=None, jacr=None):
+    def _jac(self, fn, obj_id, out, rotational):
         nv = self._model._model.nv
-        p = np.zeros((3, nv)) if jacp is not None else None
-        r = np.zeros((3, nv)) if jacr is not None else None
-        fn(self._model._model, self._data, p, r, obj_id)
-        if jacp is not None:
-            jacp[:] = p.ravel()
-            return jacp
-        jacr[:] = r.ravel()
-        return jacr
+        out = np.zeros(3 * nv) if out is None else out
+        jac = out.reshape((3, nv))   # a view: MuJoCo writes straight into ``out``
+        fn(self._model._model, self._data, None if rotational else jac, jac if rotational else None, obj_id)
+        return out
 
     def _jacp(self, fn, obj_id, out):
-        return self._jac(fn, obj_id, jacp=np.zeros(3 * self._model._model.nv) if out is None else out)
+        return self._jac(fn, obj_id, out, rotational=False)
 
     def _jacr(self, fn, obj_id, out):
-        return self._jac(fn, obj_id, jacr=np.zeros(3 * self._model._model.nv) if out is None else out)
+        return self._jac(fn, obj_id, out, rotational=True)
 
-    def _velp(self, jacp):
-        return np.dot(jacp.reshape((3, self._model._model.nv)), self._data.qvel)
+    def _vel(self, jac):
+        return np.dot(jac.reshape((3, self._model._model.nv)), self._data.qvel)
 
     # -- bodies --------------------------------------------------------------------------
     def get_body_xpos(self, name):
@@ -360,10 +349,10 @@ class PyMjData:
         return self._jacr(mujoco.mj_jacBody, self._model.body_name2id(name), jacr)
 
     def get_body_xvelp(self, name):
-        return self._velp(self.get_body_jacp(name))
+        return self._vel(self.get_body_jacp(name))
 
     def get_body_xvelr(self, name):
-        return self._velp(self.get_body_jacr(name))
+        return self._vel(self.get_body_jacr(name))
 
     # -- joints --------------------------------------------------------------------------
     def get_joint_xanchor(self, name):
@@ -372,37 +361,31 @@ class PyMjData:
     def get_joint_xaxis(self, name):
         return self._data.xaxis[self._model.joint_name2id(name)]
 
-    def get_joint_qpos(self, name):
-        addr = self._model.get_joint_qpos_addr(name)
+    @staticmethod
+    def _index(addr):
+        return slice(*addr) if isinstance(addr, tuple) else addr
+
+    @staticmethod
+    def _set_joint(array, name, addr, value):
         if isinstance(addr, tuple):
-            return self._data.qpos[addr[0]:addr[1]]
-        return self._data.qpos[addr]
+            value = np.array(value)
+            assert value.shape == (addr[1] - addr[0],), (
+                "Value has incorrect shape %s: %s" % (name, value))
+            array[addr[0]:addr[1]] = value
+        else:
+            array[addr] = value
+
+    def get_joint_qpos(self, name):
+        return self._data.qpos[self._index(self._model.get_joint_qpos_addr(name))]
 
     def set_joint_qpos(self, name, value):
-        addr = self._model.get_joint_qpos_addr(name)
-        if isinstance(addr, tuple):
-            value = np.array(value)
-            assert value.shape == (addr[1] - addr[0],), (
-                "Value has incorrect shape %s: %s" % (name, value))
-            self._data.qpos[addr[0]:addr[1]] = value
-        else:
-            self._data.qpos[addr] = value
+        self._set_joint(self._data.qpos, name, self._model.get_joint_qpos_addr(name), value)
 
     def get_joint_qvel(self, name):
-        addr = self._model.get_joint_qvel_addr(name)
-        if isinstance(addr, tuple):
-            return self._data.qvel[addr[0]:addr[1]]
-        return self._data.qvel[addr]
+        return self._data.qvel[self._index(self._model.get_joint_qvel_addr(name))]
 
     def set_joint_qvel(self, name, value):
-        addr = self._model.get_joint_qvel_addr(name)
-        if isinstance(addr, tuple):
-            value = np.array(value)
-            assert value.shape == (addr[1] - addr[0],), (
-                "Value has incorrect shape %s: %s" % (name, value))
-            self._data.qvel[addr[0]:addr[1]] = value
-        else:
-            self._data.qvel[addr] = value
+        self._set_joint(self._data.qvel, name, self._model.get_joint_qvel_addr(name), value)
 
     # -- geoms ---------------------------------------------------------------------------
     def get_geom_xpos(self, name):
@@ -418,10 +401,10 @@ class PyMjData:
         return self._jacr(mujoco.mj_jacGeom, self._model.geom_name2id(name), jacr)
 
     def get_geom_xvelp(self, name):
-        return self._velp(self.get_geom_jacp(name))
+        return self._vel(self.get_geom_jacp(name))
 
     def get_geom_xvelr(self, name):
-        return self._velp(self.get_geom_jacr(name))
+        return self._vel(self.get_geom_jacr(name))
 
     # -- sites ---------------------------------------------------------------------------
     def get_site_xpos(self, name):
@@ -437,10 +420,10 @@ class PyMjData:
         return self._jacr(mujoco.mj_jacSite, self._model.site_name2id(name), jacr)
 
     def get_site_xvelp(self, name):
-        return self._velp(self.get_site_jacp(name))
+        return self._vel(self.get_site_jacp(name))
 
     def get_site_xvelr(self, name):
-        return self._velp(self.get_site_jacr(name))
+        return self._vel(self.get_site_jacr(name))
 
     # -- cameras, lights, sensors --------------------------------------------------------
     def get_camera_xpos(self, name):
@@ -495,9 +478,6 @@ class MjSimState(namedtuple("SimStateBase", "time qpos qvel act udd_state")):
                 return False
         return (self.time == other.time and np.array_equal(self.qpos, other.qpos)
                 and np.array_equal(self.qvel, other.qvel) and np.array_equal(self.act, other.act))
-
-    def __ne__(self, other):
-        return not self.__eq__(other)
 
     def flatten(self):
         act = np.empty(0) if self.act is None else self.act
@@ -562,15 +542,16 @@ class _WarningWatch:
 
     def __init__(self, data):
         self._warning = data.warning
-        self._before = self._warning.number.copy()
+        self._before = self._warning.number.tolist()
         self.last = None
 
     def poll(self):
-        now = self._warning.number.copy()
-        started = np.flatnonzero((self._before == 0) & (now > 0))
-        if started.size:
-            self.last = (int(started[-1]), int(self._warning.lastinfo[started[-1]]))
-        self._before = now
+        now = self._warning.number.tolist()
+        if now != self._before:
+            for kind, (old, new) in enumerate(zip(self._before, now)):
+                if old == 0 and new > 0:
+                    self.last = (kind, int(self._warning.lastinfo[kind]))
+            self._before = now
 
     def raise_if_warned(self):
         self.poll()
@@ -606,7 +587,6 @@ class MjSim:
         if userdata_names is not None:
             raise NotImplementedError("userdata_names is not supported by the mujoco compat layer")
         self.udd_state = None
-        self._udd_callback = None
         self.udd_callback = udd_callback
 
     @property
@@ -649,30 +629,6 @@ class MjSim:
                         "Numpy array values in udd_state must keep the same dimension across steps."
 
     # -- simulation ------------------------------------------------------------------------
-    def _apply_mujoco21_input_updates(self):
-        """Input changes MuJoCo 2.1 made in place and later versions make on copies.
-
-        2.1's mj_kinematics normalised ``mocap_quat`` and its mj_fwdActuation clipped
-        ``ctrl`` to ``ctrlrange``; both now happen only internally. The simulation
-        is the same either way, but code reading these arrays back sees 2.1's values.
-        """
-        m, d = self.mj_model, self.mj_data
-        if m.nu and not m.opt.disableflags & mujoco.mjtDisableBit.mjDSBL_CLAMPCTRL:
-            rng = m.actuator_ctrlrange
-            if m.actuator_ctrllimited.all():
-                np.clip(d.ctrl, rng[:, 0], rng[:, 1], out=d.ctrl)
-            elif m.actuator_ctrllimited.any():
-                limited = m.actuator_ctrllimited.astype(bool)
-                d.ctrl[limited] = np.clip(d.ctrl[limited], rng[limited, 0], rng[limited, 1])
-        for quat in d.mocap_quat:  # mju_normalize4: near-zero quaternions become the identity
-            w, x, y, z = quat.tolist()
-            norm = math.sqrt(w * w + x * x + y * y + z * z)
-            if norm < mujoco.mjMINVAL:
-                quat[:] = (1.0, 0.0, 0.0, 0.0)
-            else:
-                inv = 1 / norm
-                quat[:] = (w * inv, x * inv, y * inv, z * inv)
-
     def reset(self):
         watch = _WarningWatch(self.mj_data)
         mujoco.mj_resetData(self.mj_model, self.mj_data)
@@ -681,18 +637,13 @@ class MjSim:
         watch.raise_if_warned()
 
     def forward(self):
-        """mj_forward, then copy qacc into the warm start as MuJoCo 2.1 did."""
         watch = _WarningWatch(self.mj_data)
-        self._apply_mujoco21_input_updates()
         mj_forward(self.mj_model, self.mj_data)
-        if not self.mj_model.opt.disableflags & mujoco.mjtDisableBit.mjDSBL_WARMSTART:
-            self.mj_data.qacc_warmstart[:] = self.mj_data.qacc
         watch.raise_if_warned()
 
     def set_constants(self):
         watch = _WarningWatch(self.mj_data)
         mujoco.mj_setConst(self.mj_model, self.mj_data)
-        apply_mujoco21_weld_weights(self.mj_model)  # mj_setConst recomputes body_invweight0
         watch.raise_if_warned()
 
     def step(self, with_udd=True):
@@ -703,7 +654,6 @@ class MjSim:
         for _ in range(self.nsubsteps):
             if self.substep_callback is not None:
                 self.substep_callback(self)
-            self._apply_mujoco21_input_updates()
             mj_step(self.mj_model, self.mj_data)
             watch.poll()
         watch.raise_if_warned()
@@ -722,13 +672,7 @@ class MjSim:
         self.udd_state = copy.deepcopy(value.udd_state)
 
     def set_state_from_flattened(self, value):
-        state = MjSimState.from_flattened(value, self)
-        self.mj_data.time = state.time
-        self.mj_data.qpos[:] = state.qpos
-        self.mj_data.qvel[:] = state.qvel
-        if self.mj_model.na != 0:
-            self.mj_data.act[:] = state.act
-        self.udd_state = state.udd_state
+        self.set_state(MjSimState.from_flattened(value, self))
 
     # -- rendering -------------------------------------------------------------------------
     def render(self, width=None, height=None, *, camera_name=None, depth=False,
@@ -773,7 +717,6 @@ class MjRenderContextOffscreen:
         self.cam = mujoco.MjvCamera()
         self.vopt = mujoco.MjvOption()
         self.pert = mujoco.MjvPerturb()
-        self.con = None
         self._make_context()
         self._init_camera()
         sim.add_render_context(self)
@@ -824,7 +767,7 @@ class MjRenderContextOffscreen:
     def read_pixels(self, width, height, depth=True, segmentation=False):
         self._gl.make_current()
         rgb = np.zeros((height, width, 3), dtype=np.uint8)
-        depth_img = np.zeros((height, width), dtype=np.float32)
+        depth_img = np.zeros((height, width), dtype=np.float32) if depth else None
         mujoco.mjr_readPixels(rgb, depth_img, mujoco.MjrRect(0, 0, width, height), self.con)
         image = rgb
         if segmentation:

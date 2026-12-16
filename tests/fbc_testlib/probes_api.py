@@ -10,7 +10,6 @@ import numpy as np
 
 from fbc_testlib import backend, scenarios
 from fbc_testlib.bootstrap import FETCH_ASSETS_DIR
-from fbc_testlib.probes_pure import capture
 from fbc_testlib.registry import register
 
 CATEGORY = "api"

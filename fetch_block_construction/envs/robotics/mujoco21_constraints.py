@@ -1,24 +1,29 @@
-"""MuJoCo 2.1's box-box contact depth, reproduced on MuJoCo 4.1 contacts.
+"""Constraint rows as MuJoCo 2.1 built them, restored on MuJoCo 4.1.
 
-MuJoCo 2.1's box-box collider had two paths. When the separating axis was a face
-normal it clipped the boxes' faces, put each contact point midway between the
-surfaces, and then stored that halved depth as ``contact.dist`` (fixed in 3.4.0,
-"Fixed a bug in the box-box distance computation"). When the axis was an edge-edge
-cross product it stored the full depth. MuJoCo 4.1 produces the same face contact
-points with the full depth, so on 2.1 every resting block sat twice as deep in the
-table and grasps were softer.
+``restore`` patches the rows MuJoCo 4.1 builds in its position and velocity stages
+(mj_step1 / mj_forward) before the constraint solve (mj_step2 / mj_forwardSkip):
 
-``restore_boxbox_depth`` runs 2.1's separating-axis selection for each touching box
-pair, halves ``dist`` of contacts that 2.1 would have taken through the face path,
-and rebuilds the affected constraint rows as MuJoCo 4.1's mj_makeImpedance and
-mj_referenceConstraint would have from that depth. It must run after the position
-and velocity stages (mj_step1 / mj_forward) and before the constraint solve
-(mj_step2 / mj_forwardSkip). Edge-edge contacts, whose point sets also differ
-between the versions, are left as MuJoCo 4.1 computes them.
+Welds. 2.1 approximated all six rows' inverse inertia with the bodies' translational
+weight ``body_invweight0[:, 0]``; 4.1 uses the rotational weight for the three
+rotational rows, which made this model's mocap weld about 16x softer in rotation.
+2.1's reference acceleration was the plain ``-B * vel - K * imp * (pos - margin)``;
+4.1 adds a velocity-dependent (Coriolis-like) term to weld rows only. Neither change
+has an option to turn it off.
 
-Supported: pyramidal and frictionless contacts, any integrator but "discrete" (whose
-metric constraint model also rescales R), and rows that refsafe leaves alone; other
-rows are left unchanged.
+Box-box contacts. 2.1's box-box collider had two paths. When the separating axis was
+a face normal it clipped the faces, put each contact point midway between the
+surfaces and stored that halved depth as ``contact.dist`` (fixed in 3.4.0, "Fixed a
+bug in the box-box distance computation"); for an edge-edge axis it stored the full
+depth. 4.1 produces the same face contact points with the full depth, so on 2.1 a
+resting block sat twice as deep in the table and grasps were softer.
+``restore_boxbox_depth`` re-runs 2.1's separating-axis selection per touching box
+pair and halves the depth of contacts 2.1 took through the face path. Edge-edge
+contacts, whose point sets also differ between the versions, are left as they are.
+
+Rows are rebuilt as MuJoCo 4.1's mj_makeImpedance and mj_referenceConstraint build
+them, and the solver's per-island copies refreshed. Supported: welds, pyramidal and frictionless contacts, any integrator but
+"discrete" (whose metric constraint model rescales R further), and rows refsafe leaves
+alone; anything else is left unchanged.
 """
 import math
 
@@ -27,12 +32,88 @@ import numpy as np
 
 # Plain ints: pybind11 enums do not compare equal to numpy integer scalars.
 _BOX = int(mujoco.mjtGeom.mjGEOM_BOX)
+_EQ_WELD = int(mujoco.mjtEq.mjEQ_WELD)
+_OBJ_SITE = int(mujoco.mjtObj.mjOBJ_SITE)
+_DISCRETE = int(mujoco.mjtIntegrator.mjINT_DISCRETE)
+_PYRAMID_CONE = int(mujoco.mjtCone.mjCONE_PYRAMIDAL)
 _PYRAMIDAL = int(mujoco.mjtConstraint.mjCNSTR_CONTACT_PYRAMIDAL)
 _FRICTIONLESS = int(mujoco.mjtConstraint.mjCNSTR_CONTACT_FRICTIONLESS)
 _ROW_TYPES = (_PYRAMIDAL, _FRICTIONLESS)
 _MINVAL = mujoco.mjMINVAL
 _MINIMP, _MAXIMP = mujoco.mjMINIMP, mujoco.mjMAXIMP
 _OTHER = ((1, 2), (0, 2), (0, 1))
+
+
+def _plain_aref(kbip, vel, pos, margin):
+    """2.1's reference acceleration ``-B * vel - K * imp * (pos - margin)`` per row."""
+    return -kbip[:, 1] * vel - kbip[:, 0] * kbip[:, 2] * (pos - margin)
+
+
+def restore(model, data, boxbox=True):
+    """Give weld (and, if ``boxbox``, box-box contact) rows 2.1's values.
+
+    Returns whether any row changed, i.e. whether the constraint solve must be redone.
+    """
+    if model.opt.integrator == _DISCRETE:
+        return False
+    weld = restore_weld_rows(model, data)
+    changed = (boxbox and restore_boxbox_depth(model, data)) or weld
+    if changed:
+        _regather_islands(data)
+    return changed
+
+
+def _regather_islands(data):
+    """Refresh the solver's per-island copies of R and D from the patched efc rows.
+
+    With islands on (the default since 3.3.6) they are gathered in the position stage;
+    efc_aref is gathered later, at the solve.
+    """
+    nefc = data.nefc
+    if not data.nisland or np.shares_memory(data.iefc_R, data.efc_R):
+        return
+    order = data.map_iefc2efc[:nefc]
+    data.iefc_R[:nefc] = data.efc_R[order]
+    data.iefc_D[:nefc] = data.efc_D[order]
+
+
+def restore_weld_rows(model, data):
+    """2.1's regularisation and reference acceleration for weld rows.
+
+    A scene has a few welds of six rows each, so this works on Python floats: numpy's
+    per-call overhead would dominate on arrays this small.
+    """
+    ne = data.ne   # equality rows come first in the efc arrays
+    if not ne:
+        return False
+    ids = data.efc_id[:ne].tolist()
+    eq_type = model.eq_type
+    changed = False
+    i = 0
+    while i < ne:
+        eq = ids[i]
+        if eq_type[eq] != _EQ_WELD:
+            i += 1
+            continue
+        # Six rows per weld: translation (0-2), then rotation (3-5).
+        b1, b2 = int(model.eq_obj1id[eq]), int(model.eq_obj2id[eq])
+        if model.eq_objtype[eq] == _OBJ_SITE:   # welds between sites act on the sites' bodies
+            b1, b2 = int(model.site_bodyid[b1]), int(model.site_bodyid[b2])
+        weight = model.body_invweight0
+        diag = float(weight[b1, 0]) + float(weight[b2, 0])
+        rows = slice(i, i + 6)
+        kbip = data.efc_KBIP[rows].tolist()
+        data.efc_aref[rows] = [-b * v - k * imp * (p - m) for (k, b, imp, _), v, p, m in zip(
+            kbip, data.efc_vel[rows].tolist(), data.efc_pos[rows].tolist(), data.efc_margin[rows].tolist())]
+        imps = [row[2] for row in kbip[3:]]
+        r = [max(_MINVAL, (1 - imp) * diag / imp) for imp in imps]
+        rot = slice(i + 3, i + 6)
+        data.efc_R[rot] = r
+        data.efc_D[rot] = [1 / x for x in r]
+        data.efc_diagA[rot] = [x * imp / (1 - imp) for x, imp in zip(r, imps)]
+        changed = True
+        i += 6
+    return changed
 
 
 def _face_path(pos1, mat1, size1, pos2, mat2, size2, mindist):
@@ -138,10 +219,8 @@ def restore_boxbox_depth(model, data):
     Python floats and the rows are rebuilt with a few batched numpy operations.
     """
     ncon = data.ncon
-    if not ncon or model.opt.cone != mujoco.mjtCone.mjCONE_PYRAMIDAL:
+    if not ncon or model.opt.cone != _PYRAMID_CONE:
         return False
-    if model.opt.integrator == mujoco.mjtIntegrator.mjINT_DISCRETE:
-        return False   # metric constraint model: R depends on more than imp
     contact = data.contact
     geom_type = model.geom_type.tolist()
     geom_l = contact.geom[:ncon].tolist()
@@ -197,6 +276,5 @@ def restore_boxbox_depth(model, data):
     data.efc_pos[rows] = dist[owner]
     data.efc_R[rows] = r[owner]
     data.efc_D[rows] = 1 / r[owner]
-    data.efc_aref[rows] = (-kbip[:, 1] * data.efc_vel[rows]
-                           - kbip[:, 0] * kbip[:, 2] * (dist[owner] - data.efc_margin[rows]))
+    data.efc_aref[rows] = _plain_aref(kbip, data.efc_vel[rows], dist[owner], data.efc_margin[rows])
     return True

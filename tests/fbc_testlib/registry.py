@@ -18,13 +18,12 @@ class Probe:
     category: str
     fn: Callable[[], dict]
     compare: Optional[Callable] = None  # custom comparison: (actual_flat, golden_flat, policy) -> [KeyResult]
-    reference_only: bool = False         # behaviour that only exists in mujoco-py (skipped on the port)
 
 
-def register(name, category, fn, compare=None, reference_only=False):
+def register(name, category, fn, compare=None):
     if name in PROBES:
         raise ValueError(f"duplicate probe {name}")
-    PROBES[name] = Probe(name, category, fn, compare, reference_only)
+    PROBES[name] = Probe(name, category, fn, compare)
     return PROBES[name]
 
 
@@ -41,4 +40,3 @@ def load_all():
     """Import every probe module so the registry is complete."""
     from fbc_testlib import (probes_pure, probes_model, probes_kinematics,  # noqa: F401
                              probes_dynamics, probes_render, probes_api)
-    return PROBES

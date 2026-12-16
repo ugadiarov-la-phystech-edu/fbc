@@ -24,14 +24,14 @@ def _random_states(env, count, seed):
         qpos = base_qpos.copy()
         for j in range(m.njnt):
             adr = int(m.jnt_qposadr[j])
-            if jnt_type[j] == 0:  # free joint: block somewhere above the table, random orientation
+            if jnt_type[j] == backend.JNT_FREE:  # a block somewhere above the table, random orientation
                 q = rng.normal(size=4)
                 qpos[adr:adr + 7] = np.concatenate(
                     [[1.3 + rng.uniform(-0.2, 0.2), 0.75 + rng.uniform(-0.3, 0.3), 0.45 + rng.uniform(0, 0.3)],
                      q / np.linalg.norm(q)])
-            elif jnt_type[j] == 3:  # hinge
+            elif jnt_type[j] == backend.JNT_HINGE:
                 qpos[adr] += rng.uniform(-0.6, 0.6)
-            elif jnt_type[j] == 2:  # slide
+            elif jnt_type[j] == backend.JNT_SLIDE:
                 qpos[adr] += rng.uniform(-0.02, 0.02)
         states.append({
             "time": np.array(0.0),

@@ -4,9 +4,6 @@ import numpy as np
 from fbc_testlib import bootstrap  # noqa: F401
 import gym
 
-REWARD_TYPES = ("sparse", "dense", "incremental", "block1only")
-OBS_TYPES = ("dictimage", "np", "dictstate")
-CASES = ("Singletower", "Pyramid", "Multitower", "All")
 
 
 def env_id(num_blocks, reward_type="sparse", obs_type="dictstate", render_size=42,
@@ -184,7 +181,7 @@ class StackingController:
 def run_controller(env, obs, max_steps, record_states=None):
     """Run the stacking controller on an unwrapped env.
 
-    ``record_states`` is an optional callback ``(step_index, obs, action)`` called
+    ``record_states`` is an optional callback ``(step_index, obs, action, phase)`` called
     before each env.step.
     """
     controller = StackingController(env.num_blocks)

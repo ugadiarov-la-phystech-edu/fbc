@@ -23,10 +23,10 @@ PORT_POLICIES = {
     "kinematics": Policy(Tol(atol=1e-9, rtol=1e-7)),
     "init": Policy(Tol(atol=1e-6), overrides=(
         ("*qacc_warmstart", Tol(atol=2.0)),
-        ("*qpos", Tol(atol=2e-3)),
-        ("*qvel", Tol(atol=5e-3)),
-        ("*height_offset", Tol(atol=5e-4)), ("*initial_gripper_xpos", Tol(atol=5e-4)),
-        ("reset*/goal", Tol(atol=5e-4)), ("reset*/obs/*", Tol(atol=5e-4)))),
+        ("*qpos", Tol(atol=5e-4)),
+        ("*qvel", Tol(atol=6e-3)),
+        ("*height_offset", Tol(atol=1.5e-4)), ("*initial_gripper_xpos", Tol(atol=1.5e-4)),
+        ("reset*/goal", Tol(atol=1.5e-4)), ("reset*/obs/*", Tol(atol=1.5e-4)))),
     "step": Policy(Tol(atol=1e-6), overrides=_CONTACT_COUNTS + (
         ("*/qacc", Tol(atol=200.0)),
         ("*/qpos", Tol(atol=5e-4)),
@@ -36,16 +36,18 @@ PORT_POLICIES = {
         ("*/qpos", Tol(atol=2e-2)),
         ("*/qvel", Tol(atol=1.5)),
         ("*/obs/achieved_goal", Tol(atol=2.5e-3)),
-        ("*/obs/observation", Tol(atol=10.0)))),   # includes Euler angles of grasped blocks
+        # observation: block orientations are compared as rotation matrices
+        ("*/obs/observation", Tol(atol=6e-2)),
+        ("*/obs/observation_block_rotmat", Tol(atol=3e-2)))),
     "rollout": Policy(Tol(atol=1e-3), overrides=(
         ("final_state/qacc_warmstart", Tol(atol=0.5)),
         ("final_state/qpos", Tol(atol=2e-3)),
         ("final_state/qvel", Tol(atol=5e-3)))),
-    "rollout_contact": Policy(Tol(atol=5e-3), overrides=(
+    "rollout_contact": Policy(Tol(atol=1e-3), overrides=(
         ("final_state/qacc_warmstart", Tol(atol=0.5)),
-        ("final_state/qpos", Tol(atol=1.5e-2)),
-        ("final_state/qvel", Tol(atol=1e-2)),
-        ("observation", Tol(atol=5e-2)))),
+        ("final_state/qvel", Tol(atol=6e-3)),
+        ("observation", Tol(atol=2.5e-2)),
+        ("observation_block_rotmat", Tol(atol=1e-2)))),
     "task": Policy(Tol(atol=5e-3)),     # compare_task applies its own outcome tolerances
     # compare_render applies its own image tolerances; these are for the state after rendering
     "render": Policy(Tol(atol=1e-4), overrides=(

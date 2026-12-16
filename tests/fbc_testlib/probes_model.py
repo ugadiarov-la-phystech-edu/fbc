@@ -83,15 +83,7 @@ def dump_model(sim):
         fields[f] = backend.model_field(sim, f)
     for f in PRM_FIELDS:
         fields[f] = backend.model_field(sim, f)[:, :3]
-    # The port deliberately gives welded bodies their translational weight as rotational
-    # weight too (MuJoCo 2.1's weld regularisation); the step tests check the effect.
-    invweight = backend.model_field(sim, "body_invweight0")
-    welded = np.zeros(len(invweight), dtype=bool)
-    eq_type = backend.model_field(sim, "eq_type")
-    for i in np.nonzero(eq_type == 1)[0]:  # mjEQ_WELD
-        welded[[backend.model_field(sim, "eq_obj1id")[i], backend.model_field(sim, "eq_obj2id")[i]]] = True
-    fields["body_invweight0_trans"] = invweight[:, 0]
-    fields["body_invweight0_rot_unwelded"] = invweight[~welded, 1]
+    fields["body_invweight0"] = backend.model_field(sim, "body_invweight0")
     fields["geom_pos_nonmesh"] = backend.model_field(sim, "geom_pos")[~geom_is_mesh]
     fields["geom_quat_nonmesh"] = backend.model_field(sim, "geom_quat")[~geom_is_mesh]
     fields["geom_size_nonmesh"] = backend.model_field(sim, "geom_size")[~geom_is_mesh]

@@ -8,7 +8,7 @@ pytestmark = pytest.mark.skipif(backend.IS_REFERENCE, reason="tests the MuJoCo 4
 
 if not backend.IS_REFERENCE:
     import mujoco
-    from fetch_block_construction.envs.robotics import mujoco21_contacts, mujoco_compat as compat
+    from fetch_block_construction.envs.robotics import mujoco21_constraints, mujoco_compat as compat
 
 BOX_ON_TABLE = """
 <mujoco>
@@ -63,19 +63,48 @@ def test_boxbox_emulation_switch(monkeypatch):
     assert on < off   # half the reported depth: the block settles twice as deep
 
 
-def test_rebuilt_contact_rows_follow_mujoco_formulas():
+def test_rebuilt_contact_rows_match_mujoco_for_the_same_depth():
+    """Rows rebuilt for the halved depth equal MuJoCo's own rows for a box at that depth."""
     model, data = _settled(BOX_ON_TABLE)
     mujoco.mj_forward(model, data)
-    assert mujoco21_contacts.restore_boxbox_depth(model, data)
-    rows = slice(0, data.nefc)
-    k, b, imp = data.efc_KBIP[rows, 0], data.efc_KBIP[rows, 1], data.efc_KBIP[rows, 2]
-    expected_imp = [mujoco21_contacts._impedance(model.geom_solimp[0], p - m)[0]
-                    for p, m in zip(data.efc_pos[rows], data.efc_margin[rows])]
-    np.testing.assert_allclose(imp, expected_imp, rtol=1e-12)
-    np.testing.assert_allclose(data.efc_D[rows], 1 / data.efc_R[rows], rtol=1e-12)
-    np.testing.assert_allclose(data.efc_aref[rows],
-                               -b * data.efc_vel[rows] - k * imp * (data.efc_pos[rows] - data.efc_margin[rows]),
-                               rtol=1e-12, atol=1e-12)
+    assert mujoco21_constraints.restore_boxbox_depth(model, data)
+    rebuilt = {f: getattr(data, f)[:data.nefc].copy() for f in ("efc_pos", "efc_KBIP", "efc_R", "efc_D", "efc_aref")}
+    # Lift the block by the depth the emulation removed: MuJoCo then builds rows of that depth.
+    data.qpos[2] -= data.contact.dist[0]
+    mujoco.mj_forward(model, data)
+    np.testing.assert_allclose(data.efc_pos[:data.nefc], rebuilt["efc_pos"], rtol=1e-9, atol=1e-12)
+    for f in ("efc_KBIP", "efc_R", "efc_D", "efc_aref"):
+        np.testing.assert_allclose(getattr(data, f)[:data.nefc], rebuilt[f], rtol=1e-6, err_msg=f)
+
+
+def test_weld_rows_regularised_with_the_translational_weight(monkeypatch):
+    """Patching the weld rows steps exactly like a model whose welded bodies have their
+    translational invweight0 as rotational weight too (where the patch changes nothing)."""
+    from fbc_testlib import scenarios
+    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", False)
+    env = scenarios.make_unwrapped(1)
+    model, start = env.sim.mj_model, env.sim.mj_data
+
+    def run():
+        d = mujoco.MjData(model)
+        for f in ("qpos", "qvel", "ctrl", "mocap_pos", "mocap_quat", "qacc_warmstart"):
+            getattr(d, f)[:] = getattr(start, f)
+        for _ in range(100):   # the gripper settles under its weld
+            compat.mj_step(model, d)
+        return d
+
+    patched = run()
+    weights = model.body_invweight0.copy()
+    for eq in np.flatnonzero(model.eq_type == mujoco.mjtEq.mjEQ_WELD):
+        for body in (model.eq_obj1id[eq], model.eq_obj2id[eq]):
+            model.body_invweight0[body, 1] = model.body_invweight0[body, 0]
+    try:
+        reweighted = run()
+    finally:
+        model.body_invweight0[:] = weights
+    assert np.abs(patched.qpos - start.qpos).max() > 1e-6   # it did move
+    np.testing.assert_array_equal(patched.qpos, reweighted.qpos)
+    np.testing.assert_array_equal(patched.qvel, reweighted.qvel)
 
 
 def test_weld_rows_use_the_plain_reference_acceleration():

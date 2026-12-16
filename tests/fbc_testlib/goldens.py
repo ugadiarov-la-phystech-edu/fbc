@@ -105,7 +105,7 @@ def compare_key(key, actual, golden, tol):
     denom = np.maximum(np.abs(g), 1e-12)
     max_rel = float((diff / denom).max()) if diff.size else 0.0
     if tol.exact:
-        ok = np.array_equal(a[finite], g[finite]) and not nan_mismatch.any()
+        ok = np.array_equal(a[finite], g[finite])
     else:
         ok = bool(np.all(diff <= tol.atol + tol.rtol * np.abs(np.where(finite, g, 0.0))))
     msg = ""

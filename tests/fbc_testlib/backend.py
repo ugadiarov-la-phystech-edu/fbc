@@ -31,7 +31,9 @@ if IS_REFERENCE:
         "mesh": mujoco_py.const.OBJ_MESH,
     }
     GEOM_MESH = mujoco_py.const.GEOM_MESH
-    EQ_WELD = mujoco_py.const.EQ_WELD
+    JNT_FREE, JNT_SLIDE, JNT_HINGE = (mujoco_py.const.JNT_FREE, mujoco_py.const.JNT_SLIDE,
+                                      mujoco_py.const.JNT_HINGE)
+    _engine = _fn
 else:
     import mujoco
     from fetch_block_construction.envs.robotics import mujoco_compat as compat
@@ -48,7 +50,9 @@ else:
         "mesh": mujoco.mjtObj.mjOBJ_MESH,
     }
     GEOM_MESH = int(mujoco.mjtGeom.mjGEOM_MESH)
-    EQ_WELD = int(mujoco.mjtEq.mjEQ_WELD)
+    JNT_FREE, JNT_SLIDE, JNT_HINGE = (int(mujoco.mjtJoint.mjJNT_FREE), int(mujoco.mjtJoint.mjJNT_SLIDE),
+                                      int(mujoco.mjtJoint.mjJNT_HINGE))
+    _engine = mujoco
 
 OBJECT_KINDS = tuple(_OBJ)
 
@@ -78,17 +82,18 @@ def load_model(path):
     return compat.MjSim(compat.load_model_from_path(str(path)))
 
 
-def _arr(value, n=None):
-    if value is None:
+def _copy(value, dtype=None):
+    """A copy of a model/data array; mujoco-py's None and MuJoCo 4's (n, 0) become zeros(0)."""
+    if value is None or np.size(value) == 0:
         return np.zeros(0)
-    return np.array(value, dtype=np.float64, copy=True)
+    return np.array(value, dtype=dtype, copy=True)
 
 
 def get_full_state(sim):
     _, d = raw(sim)
     state = {"time": np.array(float(d.time))}
     for name in STATE_FIELDS:
-        state[name] = _arr(getattr(d, name))
+        state[name] = _copy(getattr(d, name), np.float64)
     return state
 
 
@@ -102,27 +107,26 @@ def set_full_state(sim, state):
         target[...] = np.asarray(state[name]).reshape(np.shape(target))
 
 
-# One physics step / forward pass on the raw handles, bypassing MjSim's mujoco-py
-# conveniences (warning check, in-place input updates, warm-start copy). On the port
-# this is the compat layer's mj_step/mj_forward: the engine call plus its 2.1 weld fix.
+# One physics step / forward pass on the raw handles, bypassing MjSim (no warning
+# check). On the port these are the compat layer's MuJoCo 2.1 mj_step/mj_forward.
+_physics = _fn if IS_REFERENCE else compat
+
+
 def forward_raw(sim):
-    m, d = raw(sim)
-    (_fn if IS_REFERENCE else compat).mj_forward(m, d)
+    _physics.mj_forward(*raw(sim))
 
 
 def step_raw(sim, n=1):
     m, d = raw(sim)
-    step = (_fn if IS_REFERENCE else compat).mj_step
     for _ in range(n):
-        step(m, d)
+        _physics.mj_step(m, d)
 
 
 def inject_state(sim, state):
     """Set a full state and make derived quantities consistent with it.
 
-    mj_forward in MuJoCo 2.1 overwrites qacc_warmstart and later versions do not,
-    so it is restored afterwards: both backends start the next step from the
-    same warm start.
+    mj_forward overwrites qacc_warmstart, so it is restored afterwards: both backends
+    start the next step from the recorded warm start.
     """
     set_full_state(sim, state)
     forward_raw(sim)
@@ -139,9 +143,7 @@ def id2name(sim, kind, idx):
 
 def name2id(sim, kind, name):
     m, _ = raw(sim)
-    if IS_REFERENCE:
-        return _fn.mj_name2id(m, _OBJ[kind], name)
-    return mujoco.mj_name2id(m, _OBJ[kind], name)
+    return _engine.mj_name2id(m, _OBJ[kind], name)
 
 
 def count(sim, kind):
@@ -170,11 +172,7 @@ def model_field(sim, name):
         if IS_REFERENCE:
             return np.array(m.light_directional, dtype=np.int64)
         return (np.array(m.light_type) == int(mujoco.mjtLightType.mjLIGHT_DIRECTIONAL)).astype(np.int64)
-    value = getattr(m, name)
-    # mujoco-py returns None for zero-sized arrays; MuJoCo 4 returns shape (n, 0).
-    if value is None or np.size(value) == 0:
-        return np.zeros(0)
-    return np.array(value, copy=True)
+    return _copy(getattr(m, name))
 
 
 def weld_relpose(sim):
@@ -192,10 +190,9 @@ def weld_relpose(sim):
 
 def weld_extra(sim):
     """Weld settings that have no 2.1 equivalent: anchor (must be 0) and torquescale (must be 1)."""
-    if IS_REFERENCE:
-        m, _ = raw(sim)
-        return {"anchor": np.zeros((m.neq, 3)), "torquescale": np.ones(m.neq)}
     m, _ = raw(sim)
+    if IS_REFERENCE:
+        return {"anchor": np.zeros((m.neq, 3)), "torquescale": np.ones(m.neq)}
     data = np.array(m.eq_data, copy=True)
     return {"anchor": data[:, 0:3], "torquescale": data[:, 10]}
 
@@ -244,10 +241,7 @@ def mass_matrix(sim):
         vec = np.zeros(nv)
         vec[i] = 1.0
         res = np.zeros(nv)
-        if IS_REFERENCE:
-            _fn.mj_mulM(m, d, res, vec)
-        else:
-            mujoco.mj_mulM(m, d, res, vec)
+        _engine.mj_mulM(m, d, res, vec)
         out[:, i] = res
     return out
 
@@ -257,15 +251,10 @@ def contacts(sim):
     _, d = raw(sim)
     out = []
     for i in range(d.ncon):
-        if IS_REFERENCE:
-            c = d.contact[i]
-            g1, g2 = int(c.geom1), int(c.geom2)
-            dist, pos, frame = float(c.dist), np.array(c.pos), np.array(c.frame)
-        else:
-            c = d.contact[i]
-            g1, g2 = (int(x) for x in c.geom[:2])
-            dist, pos, frame = float(c.dist), np.array(c.pos), np.array(c.frame)
-        out.append({"pair": tuple(sorted((g1, g2))), "dist": dist, "pos": pos, "normal": frame[:3]})
+        c = d.contact[i]
+        g1, g2 = (int(c.geom1), int(c.geom2)) if IS_REFERENCE else (int(x) for x in c.geom[:2])
+        out.append({"pair": tuple(sorted((g1, g2))), "dist": float(c.dist), "pos": np.array(c.pos),
+                    "normal": np.array(c.frame)[:3]})
     return out
 
 
@@ -288,15 +277,4 @@ def data_field(sim, name):
     _, d = raw(sim)
     if IS_REFERENCE and name in ("xpos", "xquat", "xmat"):
         name = "body_" + name  # mujoco-py refuses the bare C names for these
-    value = getattr(d, name)
-    if value is None or np.size(value) == 0:
-        return np.zeros(0)
-    return np.array(value, copy=True)
-
-
-def body_xpos(sim):
-    return data_field(sim, "xpos")
-
-
-def body_xquat(sim):
-    return data_field(sim, "xquat")
+    return _copy(getattr(d, name))
