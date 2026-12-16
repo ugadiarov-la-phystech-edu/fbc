@@ -107,8 +107,10 @@ BOXBOX_DEPTH_DIFFERENCES = {
 
 # The same probes, pinned to the port's own output with the emulation off
 # (tests/golden/port_boxbox_off, recorded by ``record_goldens.py --pin-boxbox-off``).
-# The port is deterministic, so the tolerance only absorbs floating-point noise from
-# another CPU or build; the smallest change the emulation makes is about 1e-4.
+# The port is deterministic, so on the recording machine (apollinaris, mujoco 4.1.0) the
+# output matches bit for bit; the smallest change the emulation makes is 1.7e-2. On
+# another CPU or MuJoCo build long contact runs may drift further than this tolerance:
+# re-record there (see tests/PARITY.md).
 BOXBOX_OFF_PINNED = Policy(Tol(atol=1e-6, rtol=1e-6))
 
 

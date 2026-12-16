@@ -29,10 +29,11 @@ MuJoCo 2.1 reported half the depth of face-to-face box contacts (a bug fixed in 
 so its blocks sat twice as deep in the table and in each other. By default the port
 does not reproduce this: blocks rest at the correct depth, a few tenths of a millimetre
 higher than in 2.1, and env steps are 2-3x faster. Set
-`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` in the environment (or
-`fetch_block_construction.envs.robotics.mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH = True`)
-when results must match mujoco-py 2.1 as closely as possible, for example to evaluate
-policies trained with it.
+`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` in the environment when results must match
+mujoco-py 2.1 as closely as possible, for example to evaluate policies trained with it.
+Set it before starting Python: subprocesses inherit it. (Setting
+`fetch_block_construction.envs.robotics.mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH = True`
+in code works too, but only in that process, not in workers that re-import the module.)
 
 ## Tests
 `pip install -e .[test]`, then `python -m pytest`. The goldens in `tests/golden/` were

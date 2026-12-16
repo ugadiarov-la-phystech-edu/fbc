@@ -108,8 +108,10 @@ def _env_flag(name):
 # twice as deep in the table and in each other (see mujoco21_constraints). Reproducing
 # that costs about 0.1 ms per physics step in Python (2-3x slower env steps), so it is
 # off by default and blocks rest at MuJoCo 4.1's correct depth. Turn it on with the
-# environment variable FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1, or by setting this
-# attribute, when results must match mujoco-py 2.1 as closely as possible.
+# environment variable FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1 when results must match
+# mujoco-py 2.1 as closely as possible. Setting this attribute instead affects only the
+# current process: workers that import the module afresh (spawn / forkserver, e.g.
+# gym's AsyncVectorEnv on macOS) read the environment variable again.
 EMULATE_MUJOCO21_BOXBOX_DEPTH = _env_flag("FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH")
 
 _DSBL_CLAMPCTRL = int(mujoco.mjtDisableBit.mjDSBL_CLAMPCTRL)

@@ -50,6 +50,11 @@ def check_pinned_boxbox_off(name):
         pytest.fail(f"no pinned output for {name}: run tests/record_goldens.py --pin-boxbox-off")
     _, results = evaluate(name, golden_name, tolerances.BOXBOX_OFF_PINNED, goldens.compare)
     if not all(r.ok for r in results):
-        hint = ("\nThe box-box depth emulation is on (FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1); "
-                "it changes this behaviour by design." if backend.boxbox_depth_emulated() else "")
+        if backend.boxbox_depth_emulated():
+            hint = ("\nThe box-box depth emulation is on (FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1); "
+                    "it changes this behaviour by design.")
+        else:
+            hint = ("\nThe pinned output is valid for the machine and MuJoCo build that recorded "
+                    "it; on another one, long contact runs can drift in the last bits. If nothing "
+                    "here changed, re-record: python tests/record_goldens.py --pin-boxbox-off")
         pytest.fail(goldens.failure_report(name, results) + hint, pytrace=False)

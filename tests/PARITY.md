@@ -110,6 +110,12 @@ The same 12 probes are also pinned to the port's own output with the emulation o
 output matches bit for bit, so any change to that behaviour is caught. With
 `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` they fail by design (differences of 1.7e-2 and more).
 
+The pins hold for the machine and MuJoCo build that recorded them (apollinaris,
+`mujoco` 4.1.0). Long contact runs such as the stacking tasks amplify last-bit
+floating-point differences, so another CPU or MuJoCo build may fail them although
+nothing in this package changed. After confirming that, re-record them there with
+`python tests/record_goldens.py --pin-boxbox-off`.
+
 ## Speed
 
 Per `env.step` (20 physics steps), 1/3/5 blocks:
