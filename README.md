@@ -17,8 +17,10 @@ This branch runs on the official MuJoCo Python bindings (`mujoco` 4.1) instead o
 mujoco-py 2.1; no MuJoCo binaries or licence key are needed. `env.sim` keeps the
 mujoco-py interface (`sim.model`, `sim.data.get_site_xpos(...)`, `sim.get_state()`, ...)
 through `fetch_block_construction/envs/robotics/mujoco_compat.py`, which also reproduces
-MuJoCo 2.1 behaviour that later versions changed. Headless rendering uses EGL by default
-(set `MUJOCO_GL` to choose another backend).
+MuJoCo 2.1 behaviour that later versions changed. On Linux without a display, rendering
+uses EGL by default (set `MUJOCO_GL` to choose another backend). The unused
+`envs/robotics/hand` modules, which build on `gym.envs.robotics` and therefore on
+mujoco-py, are not ported.
 
 How close the port is to mujoco-py 2.1, and what still differs, is measured by the test
 suite and summarised in [tests/PARITY.md](tests/PARITY.md). For faster simulation at a

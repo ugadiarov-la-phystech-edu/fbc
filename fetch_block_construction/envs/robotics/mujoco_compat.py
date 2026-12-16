@@ -20,6 +20,7 @@ The raw ``mujoco.MjModel`` / ``mujoco.MjData`` are available as ``sim.mj_model``
 import copy
 import math
 import os
+import sys
 import threading
 import warnings
 from collections import namedtuple
@@ -28,8 +29,9 @@ from numbers import Number
 import numpy as np
 
 # Offscreen rendering needs an OpenGL backend. mujoco-py used EGL on headless Linux;
-# do the same unless the caller chose a backend or a display is available.
-if "MUJOCO_GL" not in os.environ and not os.environ.get("DISPLAY") and os.name == "posix":
+# do the same unless the caller chose a backend or a display is available. (Other
+# platforms keep MuJoCo's default: macOS, for one, has no EGL.)
+if "MUJOCO_GL" not in os.environ and not os.environ.get("DISPLAY") and sys.platform.startswith("linux"):
     os.environ["MUJOCO_GL"] = "egl"
 
 import mujoco  # noqa: E402
