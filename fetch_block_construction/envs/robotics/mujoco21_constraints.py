@@ -30,7 +30,11 @@ reference acceleration; the solver's per-island copies are refreshed. Not suppor
 "discrete" integrator (whose metric constraint model rescales R further), left
 unchanged.
 """
+import copy
 import ctypes
+import functools
+import threading
+import weakref
 
 import mujoco
 import numpy as np
@@ -236,22 +240,29 @@ def _recollide(model, data, pairs, m, override, address, size):
     ``m`` is the geoms' margins as a list, ``override`` whether the margin override is on.
     Returns (g1, g2) -> mjContact structs as byte rows. 4.1's collider looks
     ``margin1 + margin2 + gap1 + gap2`` far (with the margin override, ``o_margin`` plus
-    the gaps), so mj_collision runs again with margins and gaps set to make that sum
-    2.1's margin: gaps zeroed, margins halved on geoms paired with another geom that has
-    one (the robot's links share theirs). A pair this does not serve gets a pass of its
-    own. Only these geoms collide in those passes (the others' contype and conaffinity
-    are cleared). mj_collision clears the constraints, which the caller rebuilds anyway.
+    the gaps), so mj_collision runs again, on a private copy of the model, with margins
+    and gaps set to make that sum 2.1's margin: gaps zeroed, margins halved on geoms
+    paired with another geom that has one (the robot's links share theirs). A pair this
+    does not serve gets a pass of its own. Only these geoms collide in those passes.
+    mj_collision clears the constraints, which the caller rebuilds anyway.
     """
-    margin, gap = model.geom_margin, model.geom_gap
-    contype, conaffinity = model.geom_contype, model.geom_conaffinity
+    private = _private_model(model)
+    margin, gap = private.geom_margin, private.geom_gap
     geoms = sorted({g for pair in pairs for g in pair})
-    others = np.ones(model.ngeom, bool)
+    others = np.ones(private.ngeom, bool)
     others[geoms] = False
-    saved = (margin[geoms].copy(), gap[geoms].copy(), contype.copy(), conaffinity.copy())
+    private.geom_contype[others] = 0
+    private.geom_conaffinity[others] = 0
+    bodies = np.ones(private.nbody, bool)
+    bodies[private.geom_bodyid[geoms]] = False
+    private.body_contype[bodies] = 0      # the broadphase filters by body
+    private.body_conaffinity[bodies] = 0
+    gap[geoms] = 0
     halve = {g for g1, g2 in pairs if m[g1] and m[g2] for g in (g1, g2)}
+    margin[geoms] = [m[g] / 2 if g in halve else m[g] for g in geoms]
 
     def collide(wanted):
-        mujoco.mj_collision(model, data)
+        mujoco.mj_collision(private, data)
         found = {}
         n = data.ncon
         if n:
@@ -261,18 +272,49 @@ def _recollide(model, data, pairs, m, override, address, size):
                     found.setdefault(pair, []).append(structs[i].copy())
         return found
 
-    try:
-        contype[others] = 0
-        conaffinity[others] = 0
-        gap[geoms] = 0
-        margin[geoms] = [m[g] / 2 if g in halve else m[g] for g in geoms]
-        served = {pair for pair, target in pairs.items()
-                  if override or margin[pair[0]] + margin[pair[1]] == target}
-        found = collide(served)
-        for (g1, g2), target in pairs.items():
-            if (g1, g2) not in served:
-                margin[g1], margin[g2] = target, 0
-                found.update(collide({(g1, g2)}))
-    finally:
-        margin[geoms], gap[geoms], contype[:], conaffinity[:] = saved
+    served = {pair for pair, target in pairs.items()
+              if override or margin[pair[0]] + margin[pair[1]] == target}
+    found = collide(served)
+    for (g1, g2), target in pairs.items():
+        if (g1, g2) not in served:
+            margin[g1], margin[g2] = target, 0
+            found.update(collide({(g1, g2)}))
     return found
+
+
+_private = threading.local()   # per thread: model -> its private copy
+
+
+def _private_model(model):
+    """A copy of ``model`` that ``_recollide`` may change, its collision fields synced.
+
+    The model a step runs on is never written, so other simulations sharing it, in other
+    threads too, are unaffected. The fields the collider reads that a program may change
+    at runtime (geoms, explicit pairs, the bodies' collision bits, the options) are
+    copied from ``model`` on every use.
+    """
+    copies = getattr(_private, "models", None)
+    if copies is None:
+        copies = _private.models = weakref.WeakKeyDictionary()
+    private = copies.get(model)
+    if private is None:
+        copies[model] = copy.copy(model)
+        return copies[model]
+    for name in _collision_fields():
+        getattr(private, name)[...] = getattr(model, name)
+    for name in _option_fields():
+        setattr(private.opt, name, getattr(model.opt, name))
+    return private
+
+
+@functools.cache
+def _collision_fields():
+    """mjModel arrays the collider reads that a program may change at runtime."""
+    return tuple(name for name in dir(mujoco.MjModel)
+                 if name.startswith(("geom_", "pair_")) or name in ("body_contype", "body_conaffinity"))
+
+
+@functools.cache
+def _option_fields():
+    return tuple(name for name in dir(mujoco.MjOption)
+                 if not name.startswith("_") and not callable(getattr(mujoco.MjOption, name)))

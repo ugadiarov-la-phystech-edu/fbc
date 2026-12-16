@@ -70,6 +70,12 @@ def _add_scl(res, v, s):  # mju_addToScl3: res += v * s
     res[2] += v[2] * s
 
 
+def _inv(x):
+    """1 / x as C computes it: a zero (from a degenerate projection) gives an infinity,
+    and the NaNs that follow fail every comparison, instead of raising."""
+    return 1 / x if x else math.copysign(math.inf, x)
+
+
 def _normalize3(v):
     norm = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
     if norm < MINVAL:
@@ -250,8 +256,8 @@ def box_box(pos1, mat1, size1, pos2, mat2, size2, mindist):
             lly = ly if i % 2 else -ly
             x = llx - pts[0][0]
             y = lly - pts[0][1]
-            u = (x * d - y * b) * (1 / c1)
-            v = (y * a - x * c) * (1 / c1)
+            u = (x * d - y * b) * _inv(c1)
+            v = (y * a - x * c) * _inv(c1)
             if u <= 0 or v <= 0 or u >= 1 or v >= 1:
                 continue
             points.append([llx, lly, pts[0][2] + u * pts[1][2] + v * pts[2][2]])
@@ -375,8 +381,8 @@ def _edge_edge(code, pos1, mat1, size1, size2, mindist, mindist2, rot, rotabs, r
             lly = ly if i % 2 else -ly
             x = llx - pts[0][0]
             y = lly - pts[0][1]
-            u = (x * d - y * b) * (1 / c1)
-            v = (y * a - x * c) * (1 / c1)
+            u = (x * d - y * b) * _inv(c1)
+            v = (y * a - x * c) * _inv(c1)
             if nl == 0:
                 if (u < 0 or u > 1) and (v < 0 or v > 1):
                     continue

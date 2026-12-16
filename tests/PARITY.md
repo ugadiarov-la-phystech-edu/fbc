@@ -120,8 +120,8 @@ nothing in this package changed. After confirming that, re-record them there wit
 Per `env.step` (20 physics steps), 1/3/5 blocks:
 
 - mujoco-py 2.1: 1.1 / 1.6 / 2.1 ms.
-- Port (default, box-box emulation off): 2.1 / 2.3 / 2.7 ms.
-- Port with `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`: 4.6 / 6.9 / 9.9 ms.
+- Port (default, box-box emulation off): 2.2 / 2.4 / 2.7 ms.
+- Port with `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`: 4.4 / 6.7 / 9.0 ms.
 
 The emulation runs 2.1's box-box collider in Python on every physics step, which is
 where the time goes; its cost grows with the number of touching box pairs.

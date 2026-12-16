@@ -162,6 +162,23 @@ def test_convex_contacts_are_found_with_the_larger_margin_like_mujoco21(margins)
                 np.testing.assert_allclose(getattr(got, field), getattr(want, field), rtol=0, atol=1e-12)
 
 
+def test_recollision_never_writes_the_simulated_model(monkeypatch):
+    """The second collision pass runs on a private copy, so other simulations sharing the
+    model (in other threads too) never see its adjusted margins or collision bits."""
+    model, data = _settled(CONVEX.format(.001, .001, .001), steps=0)
+    before = [np.array(getattr(model, f)) for f in ("geom_margin", "geom_gap", "geom_contype", "body_contype")]
+    calls = []
+    real = mujoco.mj_collision
+
+    def watch(m, d):
+        after = [getattr(model, f) for f in ("geom_margin", "geom_gap", "geom_contype", "body_contype")]
+        calls.append((m is model, all(np.array_equal(a, b) for a, b in zip(after, before))))
+        real(m, d)
+    monkeypatch.setattr(mujoco, "mj_collision", watch)
+    compat.mj_forward(model, data)
+    assert calls and all(not same and unchanged for same, unchanged in calls)
+
+
 def test_weld_rows_regularised_with_the_translational_weight(monkeypatch):
     """Patching the weld rows steps exactly like a model whose welded bodies have their
     translational invweight0 as rotational weight too (where the patch changes nothing)."""
