@@ -1,0 +1,22 @@
+"""Run a probe and check it against its golden."""
+from fbc_testlib import goldens, registry, tolerances
+
+
+def evaluate(name):
+    """Run probe ``name``; return (probe, results) without asserting."""
+    probe = registry.PROBES[name]
+    actual = goldens.flatten(probe.fn())
+    golden = goldens.load(name)
+    policy = tolerances.policy(probe.category)
+    compare = probe.compare or goldens.compare
+    return probe, compare(actual, golden, policy)
+
+
+def check(name):
+    import pytest
+    if not goldens.exists(name):
+        pytest.fail(f"no golden for {name}: run tests/record_goldens.py under the reference")
+    _, results = evaluate(name)
+    bad = [r for r in results if not r.ok]
+    if bad:
+        pytest.fail(goldens.failure_report(name, results), pytrace=False)
