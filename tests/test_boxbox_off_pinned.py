@@ -10,15 +10,11 @@ exactly this behaviour.
 """
 import pytest
 
-from fbc_testlib import backend, goldens, harness, tolerances
+from fbc_testlib import backend, harness, tolerances
 
 pytestmark = pytest.mark.skipif(backend.IS_REFERENCE, reason="pins the MuJoCo 4.1 port's own output")
-
-_EMULATION_ON = ("\nThe box-box depth emulation is on (FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1); "
-                 "it changes this behaviour by design.")
 
 
 @pytest.mark.parametrize("name", sorted(tolerances.BOXBOX_DEPTH_DIFFERENCES))
 def test_matches_pinned_port_output(name):
-    harness.check_pinned(name, goldens.BOXBOX_OFF, tolerances.BOXBOX_OFF_PINNED,
-                         hint=_EMULATION_ON if backend.boxbox_depth_emulated() else "")
+    harness.check_pinned_boxbox_off(name)

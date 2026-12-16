@@ -27,28 +27,30 @@ def flatten(obj, prefix=""):
     return {key: arr}
 
 
-# Port output with the box-box depth emulation off, pinned for regression tests.
-BOXBOX_OFF = "port_boxbox_off"
+def boxbox_off_name(name):
+    """Golden name of the port's own output for probe ``name``, recorded with the
+    box-box depth emulation off (pinned for regression tests)."""
+    return f"port_boxbox_off/{name}"
 
 
-def path_for(name, subdir=None):
-    return (GOLDEN_DIR / subdir if subdir else GOLDEN_DIR) / f"{name}.npz"
+def path_for(name):
+    return GOLDEN_DIR / f"{name}.npz"
 
 
-def save(name, data, subdir=None):
-    path = path_for(name, subdir)
+def save(name, data):
+    path = path_for(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     flat = flatten(data)
     np.savez_compressed(path, **flat)
     return flat
 
 
-def exists(name, subdir=None):
-    return path_for(name, subdir).exists()
+def exists(name):
+    return path_for(name).exists()
 
 
-def load(name, subdir=None):
-    with np.load(path_for(name, subdir), allow_pickle=False) as npz:
+def load(name):
+    with np.load(path_for(name), allow_pickle=False) as npz:
         return {k: npz[k] for k in npz.files}
 
 

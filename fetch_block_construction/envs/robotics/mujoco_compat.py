@@ -94,13 +94,12 @@ _WELD_AUTO_RELPOSE = 11
 # Physics: MuJoCo 2.1's mj_forward and mj_step
 # --------------------------------------------------------------------------------------
 
-def _env_flag(name, default=False):
+def _env_flag(name):
+    """A boolean environment variable; unset or empty means False."""
     value = os.environ.get(name, "").strip().lower()
-    if not value:
-        return default
     if value in ("1", "true", "yes", "on"):
         return True
-    if value in ("0", "false", "no", "off"):
+    if value in ("", "0", "false", "no", "off"):
         return False
     raise ValueError(f"{name}={os.environ[name]!r}: expected 1/0, true/false, yes/no or on/off")
 

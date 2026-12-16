@@ -1,4 +1,4 @@
-"""Record golden data. Runs under the mujoco-py 2.1 reference only.
+"""Record golden data: under the mujoco-py 2.1 reference, or with --pin-boxbox-off under the port.
 
 Usage (on the machine with the reference environment)::
 
@@ -12,6 +12,7 @@ depth emulation off, and stores the output of the probes that then differ from 2
 (``tolerances.BOXBOX_DEPTH_DIFFERENCES``) in ``tests/golden/port_boxbox_off``, which
 ``test_boxbox_off_pinned.py`` compares against.
 """
+import argparse
 import pathlib
 import sys
 import time
@@ -21,40 +22,38 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from fbc_testlib import backend, goldens, registry, tolerances  # noqa: E402
 
 
-def main(filters):
-    if not backend.IS_REFERENCE:
-        sys.exit("goldens can only be recorded under the mujoco-py 2.1 reference")
-    registry.load_all()
-
-    def wanted(name):
-        return not filters or any(f in name for f in filters)
-
-    for name, fn in registry.INPUT_GENERATORS.items():
-        if wanted(name):
-            t0 = time.time()
-            goldens.save(f"inputs__{name}", fn())
-            print(f"inputs__{name:<38} {time.time() - t0:6.2f}s")
-    for name, probe in registry.PROBES.items():
-        if not wanted(name):
-            continue
+def _record(items):
+    """Run each (golden name, function) and store its output."""
+    for name, fn in items:
         t0 = time.time()
-        flat = goldens.save(name, probe.fn())
+        flat = goldens.save(name, fn())
         size = goldens.path_for(name).stat().st_size
         print(f"{name:<46} {len(flat):5d} keys {size / 1024:8.1f} KiB {time.time() - t0:6.2f}s")
 
 
-def pin_boxbox_off():
-    if backend.IS_REFERENCE or backend.boxbox_depth_emulated():
-        sys.exit("--pin-boxbox-off records the port with FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH unset or 0")
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("filters", nargs="*", help="record only names containing one of these")
+    parser.add_argument("--pin-boxbox-off", action="store_true",
+                        help="record the port's own output with the box-box depth emulation off")
+    args = parser.parse_args(argv)
     registry.load_all()
-    for name in sorted(tolerances.BOXBOX_DEPTH_DIFFERENCES):
-        t0 = time.time()
-        flat = goldens.save(name, registry.PROBES[name].fn(), goldens.BOXBOX_OFF)
-        print(f"{goldens.BOXBOX_OFF}/{name:<30} {len(flat):5d} keys {time.time() - t0:6.2f}s")
+
+    def wanted(name):
+        return not args.filters or any(f in name for f in args.filters)
+
+    if args.pin_boxbox_off:
+        if backend.boxbox_depth_emulated():
+            sys.exit("--pin-boxbox-off runs under the MuJoCo 4.1 port with "
+                     "FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH unset or 0")
+        _record((goldens.boxbox_off_name(name), registry.PROBES[name].fn)
+                for name in sorted(tolerances.BOXBOX_DEPTH_DIFFERENCES) if wanted(name))
+        return
+    if not backend.IS_REFERENCE:
+        sys.exit("goldens can only be recorded under the mujoco-py 2.1 reference")
+    _record((f"inputs__{name}", fn) for name, fn in registry.INPUT_GENERATORS.items() if wanted(name))
+    _record((name, probe.fn) for name, probe in registry.PROBES.items() if wanted(name))
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--pin-boxbox-off"]:
-        pin_boxbox_off()
-    else:
-        main(sys.argv[1:])
+    main(sys.argv[1:])
