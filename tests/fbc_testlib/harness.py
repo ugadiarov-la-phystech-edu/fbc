@@ -12,6 +12,17 @@ def evaluate(name):
     return probe, compare(actual, golden, policy)
 
 
+def check_pinned(name, subdir, policy, hint=""):
+    """Compare probe ``name`` with output the port recorded earlier in ``golden/<subdir>``."""
+    import pytest
+    if not goldens.exists(name, subdir):
+        pytest.fail(f"no pinned output for {name}: run tests/record_goldens.py --pin-boxbox-off")
+    actual = goldens.flatten(registry.PROBES[name].fn())
+    results = goldens.compare(actual, goldens.load(name, subdir), policy)
+    if not all(r.ok for r in results):
+        pytest.fail(goldens.failure_report(name, results) + hint, pytrace=False)
+
+
 def check(name):
     import pytest
     if not goldens.exists(name):

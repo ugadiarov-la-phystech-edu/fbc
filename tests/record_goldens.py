@@ -6,6 +6,11 @@ Usage (on the machine with the reference environment)::
 
 Inputs (simulator states that only the reference can produce) are generated first,
 then every probe is run and its output stored in ``tests/golden``.
+
+With ``--pin-boxbox-off`` it runs under the MuJoCo 4.1 port instead, with the box-box
+depth emulation off, and stores the output of the probes that then differ from 2.1
+(``tolerances.BOXBOX_DEPTH_DIFFERENCES``) in ``tests/golden/port_boxbox_off``, which
+``test_boxbox_off_pinned.py`` compares against.
 """
 import pathlib
 import sys
@@ -13,7 +18,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from fbc_testlib import backend, goldens, registry  # noqa: E402
+from fbc_testlib import backend, goldens, registry, tolerances  # noqa: E402
 
 
 def main(filters):
@@ -38,5 +43,18 @@ def main(filters):
         print(f"{name:<46} {len(flat):5d} keys {size / 1024:8.1f} KiB {time.time() - t0:6.2f}s")
 
 
+def pin_boxbox_off():
+    if backend.IS_REFERENCE or backend.boxbox_depth_emulated():
+        sys.exit("--pin-boxbox-off records the port with FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH unset or 0")
+    registry.load_all()
+    for name in sorted(tolerances.BOXBOX_DEPTH_DIFFERENCES):
+        t0 = time.time()
+        flat = goldens.save(name, registry.PROBES[name].fn(), goldens.BOXBOX_OFF)
+        print(f"{goldens.BOXBOX_OFF}/{name:<30} {len(flat):5d} keys {time.time() - t0:6.2f}s")
+
+
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    if sys.argv[1:] == ["--pin-boxbox-off"]:
+        pin_boxbox_off()
+    else:
+        main(sys.argv[1:])

@@ -40,7 +40,9 @@ recorded with mujoco-py 2.1 (`tests/record_goldens.py`, run under the original c
 `python tests/parity_report.py --keys` prints the measured differences. Tests that
 differ from 2.1 for a known reason are reported as expected failures, with the reason;
 which ones depends on `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH` (see
-`tests/fbc_testlib/tolerances.py`).
+`tests/fbc_testlib/tolerances.py`). `tests/test_boxbox_off_pinned.py` pins the default
+behaviour (emulation off) to the port's own recorded output, so its 12 tests fail when
+the emulation is turned on.
 
 ## Docker Build
 Building the Docker image is optional, but makes it much easier to continuously deploy to EC2, GCP, etc. The Docker image is designed to support `rlkit-relational`. The example scripts there will ask you to input the name of your Docker image.

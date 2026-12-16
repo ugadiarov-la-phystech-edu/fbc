@@ -104,6 +104,12 @@ measured explanation each):
 
 The other stacking tasks finish within 5 steps of 2.1, with blocks within 0.4 mm.
 
+The same 12 probes are also pinned to the port's own output with the emulation off
+(`tests/golden/port_boxbox_off`, recorded with `record_goldens.py --pin-boxbox-off`;
+`test_boxbox_off_pinned.py`, tolerance 1e-6). They pass in the default mode, where the
+output matches bit for bit, so any change to that behaviour is caught. With
+`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` they fail by design (differences of 1.7e-2 and more).
+
 ## Speed
 
 Per `env.step` (20 physics steps), 1/3/5 blocks:

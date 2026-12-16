@@ -106,6 +106,13 @@ BOXBOX_DEPTH_DIFFERENCES = {
 }
 
 
+# The same probes, pinned to the port's own output with the emulation off
+# (tests/golden/port_boxbox_off, recorded by ``record_goldens.py --pin-boxbox-off``).
+# The port is deterministic, so the tolerance only absorbs floating-point noise from
+# another CPU or build; the smallest change the emulation makes is about 1e-4.
+BOXBOX_OFF_PINNED = Policy(Tol(atol=1e-6, rtol=1e-6))
+
+
 def known_difference(name):
     """Why probe ``name`` is expected to differ from 2.1 in this run, or None."""
     if backend.IS_REFERENCE:
