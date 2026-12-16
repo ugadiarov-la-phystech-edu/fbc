@@ -25,6 +25,7 @@ import os
 import sys
 import threading
 import warnings
+import weakref
 from collections import namedtuple
 from numbers import Number
 
@@ -729,6 +730,29 @@ class MjSim:
             self._render_context_window = render_context
 
 
+class _GLResources:
+    """A render context's GL context and mjrContext, freed together.
+
+    mjr_freeContext deletes GL objects by id in whichever GL context is current, and every
+    GL context numbers its objects from 1: freed anywhere but in its own context, an
+    mjrContext deletes another simulation's framebuffer and textures, and that simulation
+    then renders black. Held by a weakref.finalize, these outlive the render context and
+    its simulation in a garbage collection, so they are freed in order, in their context.
+    """
+
+    def __init__(self, gl):
+        self.gl, self.con = gl, None
+
+    def free(self):
+        if self.gl is None:
+            return
+        if self.con is not None:
+            self.gl.make_current()
+            self.con.free()   # resets the struct, so its own destructor frees nothing
+        self.gl.free()
+        self.gl = self.con = None
+
+
 class MjRenderContextOffscreen:
     """Offscreen render context with mujoco-py's camera setup and pixel layout."""
 
@@ -738,6 +762,9 @@ class MjRenderContextOffscreen:
         self.sim = sim
         model = sim.mj_model
         self._gl = mujoco.GLContext(max(1, model.vis.global_.offwidth), max(1, model.vis.global_.offheight))
+        self._resources = _GLResources(self._gl)
+        self._finalizer = weakref.finalize(self, self._resources.free)
+        self._finalizer.atexit = False   # the process exit frees them; EGL may be gone by then
         self._gl.make_current()
         sim.forward()  # mujoco-py runs forward when a render context is created
         self.scn = mujoco.MjvScene(model, maxgeom=max_geom)
@@ -748,8 +775,12 @@ class MjRenderContextOffscreen:
         self._init_camera()
         sim.add_render_context(self)
 
+    def free(self):
+        """Free the GL context and its objects now (garbage collection does it otherwise)."""
+        self._finalizer()
+
     def _make_context(self):
-        self.con = mujoco.MjrContext(self.sim.mj_model, mujoco.mjtFontScale.mjFONTSCALE_150)
+        self.con = self._resources.con = mujoco.MjrContext(self.sim.mj_model, mujoco.mjtFontScale.mjFONTSCALE_150)
         mujoco.mjr_setBuffer(mujoco.mjtFramebuffer.mjFB_OFFSCREEN, self.con)
         if self.con.currentBuffer != mujoco.mjtFramebuffer.mjFB_OFFSCREEN:
             raise RuntimeError("Offscreen rendering not supported")
@@ -767,6 +798,7 @@ class MjRenderContextOffscreen:
             model = self.sim.mj_model
             model.vis.global_.offwidth = width
             model.vis.global_.offheight = height
+            self._gl.make_current()
             self.con.free()
             self._make_context()
 
