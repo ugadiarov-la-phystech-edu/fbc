@@ -131,6 +131,40 @@ def test_contact_margin_is_the_larger_geom_margin_like_mujoco21(monkeypatch, emu
         assert data.nefc == 4
 
 
+CONVEX = """
+<mujoco>
+  <worldbody>
+    <body><freejoint/><geom type="box" size=".05 .05 .05" margin="{}"/></body>
+    <body pos="0 0 .095"><freejoint/><geom type="ellipsoid" size=".03 .04 .05" euler="20 30 0" margin="{}"/></body>
+    <body pos=".06 0 .1"><freejoint/><geom type="ellipsoid" size=".03 .04 .05" euler="0 30 50" margin="{}"/></body>
+  </worldbody>
+</mujoco>"""
+
+
+@pytest.mark.parametrize("margins", [(.001, .001, .001), (.002, .001, .001)])
+def test_convex_contacts_are_found_with_the_larger_margin_like_mujoco21(margins):
+    """The libccd collider grows both shapes by half the pair's margin, so the margin moves
+    contact points too: each pair's contacts equal those MuJoCo finds for 2.1's margin."""
+    model = mujoco.MjModel.from_xml_string(CONVEX.format(*margins))
+    data = mujoco.MjData(model)
+    compat.mj_forward(model, data)
+    found = {}
+    for i in range(data.ncon):
+        found.setdefault(tuple(data.contact.geom[i]), []).append(data.contact[i])
+    assert len(found) >= 2   # box-ellipsoid and ellipsoid-ellipsoid
+    for (g1, g2), contacts in found.items():
+        alone = mujoco.MjModel.from_xml_string(CONVEX.format(*margins))
+        alone.geom_margin[:] = 0
+        alone.geom_margin[g1] = max(margins[g1], margins[g2])   # the pair's sum is 2.1's margin
+        expect = mujoco.MjData(alone)
+        mujoco.mj_forward(alone, expect)
+        rows = [expect.contact[i] for i in range(expect.ncon) if tuple(expect.contact.geom[i]) == (g1, g2)]
+        assert len(rows) == len(contacts)
+        for got, want in zip(contacts, rows):
+            for field in ("dist", "pos", "frame", "includemargin"):
+                np.testing.assert_allclose(getattr(got, field), getattr(want, field), rtol=0, atol=1e-12)
+
+
 def test_weld_rows_regularised_with_the_translational_weight(monkeypatch):
     """Patching the weld rows steps exactly like a model whose welded bodies have their
     translational invweight0 as rotational weight too (where the patch changes nothing)."""

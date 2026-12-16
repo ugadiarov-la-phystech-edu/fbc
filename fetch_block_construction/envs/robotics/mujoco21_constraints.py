@@ -11,18 +11,19 @@ rotational rows, which made this model's mocap weld about 16x softer in rotation
 has an option to turn it off.
 
 Contact margins. For a geom pair 2.1 used the larger of the two margins and gaps: its
-collider looked that far, and contacts acted within ``margin - gap``. 4.1 adds them up:
-its collider looks ``margin1 + margin2 + gap1 + gap2`` far and contacts act within
-``margin1 + margin2``. Pairs where both geoms have a margin (the robot's links) touch
-from twice the distance.
+collider looked ``margin`` far, and contacts acted within ``margin - gap``. 4.1 adds them
+up: its collider looks ``margin1 + margin2 + gap1 + gap2`` far and contacts act within
+``margin1 + margin2 - gap1 - gap2``. Pairs where both geoms have a margin (the robot's
+links) touch from twice the distance, and since convex colliders grow both shapes by
+half the margin, their contact points move too.
 
 Box-box contacts (optional). 2.1's box-box collider made other contacts than 4.1's: half
 the depth on face contacts, repeated corners where faces coincide, other edge-edge
 points (see ``mujoco21_boxbox``).
 
-``restore_contacts`` gives contacts 2.1's margins, dropping those beyond 2.1's reach,
-and (optionally) replaces box-box contacts with those of 2.1's collider. MuJoCo then
-rebuilds the constraints from them, which it does as 2.1 did for contacts.
+``restore_contacts`` collides such pairs again with 2.1's margin and (optionally)
+replaces box-box contacts with those of 2.1's collider. MuJoCo then rebuilds the
+constraints from them, which it does as 2.1 did for contacts.
 
 Weld rows are rebuilt as MuJoCo 4.1's mj_makeImpedance and mj_referenceConstraint
 build them, and the solver's per-island copies refreshed. Not supported: the
@@ -121,8 +122,8 @@ def restore_weld_rows(model, data):
 def restore_contacts(model, data, boxbox=True):
     """Give contacts 2.1's margins (and box-box contacts 2.1's points); rebuild if needed.
 
-    Returns whether any contact changed. A contact whose stored margin differs from 2.1's
-    is dropped if 2.1's collider would not have looked that far, and otherwise acts
+    Returns whether any contact changed. Pairs whose collider margin differs from 2.1's
+    get the contacts MuJoCo's collider finds with 2.1's margin (``_recollide``), acting
     within 2.1's margin. With ``boxbox`` each touching box pair gets the contacts of
     2.1's collider (``mujoco21_boxbox``), called as 2.1 called it, with the contact
     parameters MuJoCo 4.1 gave the pair.
@@ -144,9 +145,9 @@ def restore_contacts(model, data, boxbox=True):
     override = model.opt.o_margin if model.opt.enableflags & _ENBL_OVERRIDE else None
     explicit = ({frozenset(p) for p in zip(model.pair_geom1.tolist(), model.pair_geom2.tolist())}
                 if model.npair else ())
-    stored = None
-    plan = []     # per contact: None (as it is) or (2.1's margin, its includemargin, box pair)
-    for n, (g1, g2) in enumerate(geom_l):
+    plan = []       # per contact: None (as it is) or (2.1's margin, its includemargin, box pair)
+    recollide = {}  # (g1, g2) -> 2.1's margin, for pairs 4.1's collider looked further for
+    for g1, g2 in geom_l:
         if g1 < 0 or g2 < 0 or (explicit and frozenset((g1, g2)) in explicit):
             plan.append(None)
             continue
@@ -157,74 +158,113 @@ def restore_contacts(model, data, boxbox=True):
             plan.append(None)
             continue
         margin = override if override is not None else max(m1, m2)
-        include = margin - max(gap1, gap2)
         if not is_box:
-            if stored is None:
-                stored = contact.includemargin[:ncon].tolist()
-            if stored[n] == include:
-                plan.append(None)
-                continue
-        plan.append((margin, include, is_box))
+            recollide[(g1, g2)] = margin
+        plan.append((margin, margin - max(gap1, gap2), is_box))
     if not any(plan):
         return False
-
-    dist_l = contact.dist[:ncon].tolist()
-    body = model.geom_bodyid.tolist()
-    source = []   # per new contact: the old contact whose parameters it takes
-    changed = {}  # new index -> (dist, includemargin)
-    points = {}   # new index -> (geoms, pos, frame) from 2.1's box-box collider
-    done = set()
-    for n, item in enumerate(plan):
-        if item is None:
-            source.append(n)
-            continue
-        margin, include, is_box = item
-        if not is_box:
-            if dist_l[n] < margin:     # within reach of 2.1's collider
-                changed[len(source)] = (dist_l[n], include)
-                source.append(n)
-            continue
-        g1, g2 = geom_l[n]
-        if body[g1] > body[g2]:    # 2.1 passed the box of the lower body id first
-            g1, g2 = g2, g1
-        if (g1, g2) in done:
-            continue
-        done.add((g1, g2))
-        for dist, pos, frame in mujoco21_boxbox.contacts(
-                data.geom_xpos[g1].tolist(), data.geom_xmat[g1].tolist(), model.geom_size[g1].tolist(),
-                data.geom_xpos[g2].tolist(), data.geom_xmat[g2].tolist(), model.geom_size[g2].tolist(),
-                margin):
-            changed[len(source)] = (dist, include)
-            points[len(source)] = ((g1, g2), pos, frame)
-            source.append(n)
 
     # Move whole mjContact structs: one copy where field by field would take twenty.
     first = contact.dist            # dist is mjContact's first member
     size, address = first.strides[0], first.ctypes.data
-    if len(source) * size > data.narena - data.pstack:
+    rows = _bytes(address, size, ncon).copy()
+    again = _recollide(model, data, recollide, address, size) if recollide else {}
+    body = model.geom_bodyid.tolist()
+    new_rows = []
+    include_at = {}  # new index -> 2.1's includemargin
+    points = {}      # new index -> (dist, geoms, pos, frame) from 2.1's box-box collider
+    done = set()
+    for n, item in enumerate(plan):
+        if item is None:
+            new_rows.append(rows[n])
+            continue
+        margin, include, is_box = item
+        g1, g2 = geom_l[n]
+        if is_box and body[g1] > body[g2]:    # 2.1 passed the box of the lower body id first
+            g1, g2 = g2, g1
+        if (g1, g2) in done:
+            continue
+        done.add((g1, g2))
+        if not is_box:
+            for row in again.get((g1, g2), ()):
+                include_at[len(new_rows)] = include
+                new_rows.append(row)
+            continue
+        for dist, pos, frame in mujoco21_boxbox.contacts(
+                data.geom_xpos[g1].tolist(), data.geom_xmat[g1].tolist(), model.geom_size[g1].tolist(),
+                data.geom_xpos[g2].tolist(), data.geom_xmat[g2].tolist(), model.geom_size[g2].tolist(),
+                margin):
+            include_at[len(new_rows)] = include
+            points[len(new_rows)] = (dist, (g1, g2), pos, frame)
+            new_rows.append(rows[n])
+
+    if len(new_rows) * size > data.narena - data.pstack:
         raise RuntimeError("no room in mjData's arena for MuJoCo 2.1's contacts")
-    rows = _bytes(address, size, ncon)[source]
-    data.ncon = len(source)
-    _bytes(address, size, len(source))[:] = rows
+    data.ncon = len(new_rows)
+    if new_rows:
+        _bytes(address, size, len(new_rows))[:] = new_rows
     contact = data.contact
-    if changed:
-        idx = np.fromiter(changed, int, len(changed))
-        dist, include = np.array(list(changed.values())).T
-        contact.dist[idx] = dist
-        contact.includemargin[idx] = include
-        # as mj_setContact: in the gap unless adhesive; mu and the address come with the rows
-        contact.exclude[idx] = (dist >= include) & (contact.adhesion[idx] == 0)
-        contact.mu[idx] = 0
-        contact.efc_address[idx] = -1
     if points:
         idx = np.fromiter(points, int, len(points))
-        geoms, pos, frame = (np.array(v) for v in zip(*points.values()))
+        dist, geoms, pos, frame = (np.array(v) for v in zip(*points.values()))
+        contact.dist[idx] = dist
         contact.geom[idx] = geoms
         contact.geom1[idx], contact.geom2[idx] = geoms.T
         contact.pos[idx] = pos
         contact.frame[idx] = frame
+    if include_at:
+        idx = np.fromiter(include_at, int, len(include_at))
+        include = np.fromiter(include_at.values(), float, len(include_at))
+        contact.includemargin[idx] = include
+        # as mj_setContact: in the gap unless adhesive; mu and the address come with the rows
+        contact.exclude[idx] = (contact.dist[idx] >= include) & (contact.adhesion[idx] == 0)
+        contact.mu[idx] = 0
+        contact.efc_address[idx] = -1
     mujoco.mj_makeConstraint(model, data)
     mujoco.mj_island(model, data)
     mujoco.mj_projectConstraint(model, data)
     mujoco.mj_fwdVelocity(model, data)
     return True
+
+
+def _recollide(model, data, pairs, address, size):
+    """The contacts MuJoCo finds for ``pairs`` ((g1, g2) -> 2.1's margin) with 2.1's margin.
+
+    Returns (g1, g2) -> mjContact structs as byte rows. 4.1's collider looks
+    ``margin1 + margin2 + gap1 + gap2`` far (with the margin override, ``o_margin`` plus
+    the gaps), so mj_collision runs again with margins and gaps set to make that sum
+    2.1's margin: gaps zeroed, margins halved on geoms paired with another geom that has
+    one (the robot's links share theirs). A pair this does not serve gets a pass of its
+    own. mj_collision clears the constraints, which the caller rebuilds anyway.
+    """
+    override = bool(model.opt.enableflags & _ENBL_OVERRIDE)
+    margin, gap = model.geom_margin, model.geom_gap
+    geoms = sorted({g for pair in pairs for g in pair})
+    saved_margin, saved_gap = margin[geoms].copy(), gap[geoms].copy()
+    m = margin.tolist()
+    halve = {g for g1, g2 in pairs if m[g1] and m[g2] for g in (g1, g2)}
+
+    def collide(wanted):
+        mujoco.mj_collision(model, data)
+        found = {}
+        n = data.ncon
+        if n:
+            structs = _bytes(address, size, n)
+            for i, pair in enumerate(map(tuple, data.contact.geom[:n].tolist())):
+                if pair in wanted:
+                    found.setdefault(pair, []).append(structs[i].copy())
+        return found
+
+    try:
+        gap[geoms] = 0
+        margin[geoms] = [m[g] / 2 if g in halve else m[g] for g in geoms]
+        served = {pair for pair, target in pairs.items()
+                  if override or margin[pair[0]] + margin[pair[1]] == target}
+        found = collide(served)
+        for (g1, g2), target in pairs.items():
+            if (g1, g2) not in served:
+                margin[g1], margin[g2] = target, 0
+                found.update(collide({(g1, g2)}))
+    finally:
+        margin[geoms], gap[geoms] = saved_margin, saved_gap
+    return found

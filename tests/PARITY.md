@@ -18,7 +18,7 @@ Run `python tests/parity_report.py --keys` under either interpreter for the live
 | Weld `eq_data` = relpos(3), relquat(4) | anchor(3), relpos(3), relquat(4), torquescale, flags | `mujoco_compat.set_weld_relpose` writes the new layout |
 | Weld rows regularised with the body's translational `invweight0` in all 6 directions | rotational rows use the rotational weight (about 16x softer here) | `mujoco21_constraints.restore_weld_rows` rebuilds the rotational rows |
 | Weld reference acceleration `-B*vel - K*imp*pos` | extra velocity-dependent (Coriolis-like) term | rows rebuilt between `mj_step1` and `mj_step2` (`mujoco_compat.mj_step` / `mj_forward`) |
-| A contact's margin is the larger of the two geoms' margins (gap likewise) | the sum | `mujoco21_constraints.restore_contacts` drops contacts beyond 2.1's margin and sets 2.1's `includemargin` (the robot's links have margin 1e-3, so self-contacts started at 2 mm instead of 1 mm) |
+| A contact's margin is the larger of the two geoms' margins (gap likewise); the collider gets the margin alone | the sum, and the collider gets margins plus gaps | `mujoco21_constraints.restore_contacts` collides such pairs again with 2.1's margin. The robot's links have margin 1e-3: their self-contacts started at 2 mm instead of 1 mm, and since libccd grows both shapes by half the margin, contact points moved by up to 0.15 mm |
 | Box-box contacts from 2.1's `mjc_BoxBox`: face contacts at **half** their depth (fixed in 3.4.0), repeated corners when faces coincide, an extra point at the larger box's far corner in some poses, other edge-edge points | full depth, other point sets | only with `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` (off by default, see below): `mujoco21_boxbox` is a transcription of 2.1's collider (the 2.2.0 source, identical), and `restore_contacts` replaces 4.1's box-box contacts with its output and rebuilds the constraint rows |
 | The solver read `efc_R` / `efc_D` directly | it works on per-island copies of `efc_R` / `efc_D`, gathered before the rows can be patched | the patched rows are gathered again |
 | `mj_forward` sets `qacc_warmstart = qacc` | does not | `mujoco_compat.mj_forward` copies it |
@@ -65,8 +65,8 @@ closest the port gets to 2.1. The default, with it off, is described in the next
 | model | compiled model fields | 1e-9 | 1e-9, mesh-derived 3e-8 | met (mesh: documented) |
 | kinematics | poses, Jacobians, mass matrix, bias forces, accessors | 1e-9 | 6e-14 | met |
 | init | state after construction / reset | 1e-6 | qpos 2.1e-4, goal and gripper 2.2e-5, obs 6.3e-5; `height_offset` 4.7e-8 | missed: residual 1 |
-| step | one `mj_step` from 80 recorded states | 1e-6 | qpos 5.3e-6, qvel 2.7e-3, contact depth 1.4e-7 (contact-free: 1e-8) | missed: residual 1 |
-| env_step | one `env.step` (20 substeps) | 1e-5 | qpos 1.4e-3, achieved goal 1.6e-4, observation 2.1e-3, block orientation (as matrix) 2.3e-4 | missed: residual 1 |
+| step | one `mj_step` from 80 recorded states | 1e-6 | qpos 5.0e-6, qvel 2.5e-3, contact depth 1.5e-8 (contact-free: 1e-8) | missed: residual 1 |
+| env_step | one `env.step` (20 substeps) | 1e-5 | qpos 5.3e-4, achieved goal 1.6e-4, observation 2.1e-3, block orientation (as matrix) 2.3e-4 | missed: residual 1 |
 | rollout | open-loop, free space (23–36 steps) | 1e-3 | achieved goal 4.0e-4, qpos 1.0e-3 | met for observations |
 | rollout_contact | open-loop with contacts | 1e-3 | achieved goal 2.1e-4, qpos 3.3e-4, observation 1.2e-2 | met for positions |
 | task | scripted stacking, 10 cases | same outcome | 10 of 10 same (success at the same step, blocks within 0.3 mm) | met |
@@ -99,7 +99,7 @@ measured explanation each):
 | `step_env_stack2` | achieved goal after one env step 2.9e-3 m [2.5e-3] |
 | `rollout_table_press` | after 22 steps: `qpos` 2.9e-3 [1e-3], achieved goal 1.7e-3 m [1e-3], `qvel` 7.2e-3 [6e-3] |
 | `rollout_random` | after 40 steps: `qpos` 6.5e-3 [1e-3], observation 3.8e-2 [2.5e-2], block orientation 2.2e-2 [1e-2] |
-| `task_n3_tower_s2`, `task_n3_multi_s2` | still solved, but at step 260 and 241 instead of 228 and 224 [5 steps] |
+| `task_n3_tower_s2`, `task_n3_multi_s2` | still solved, but at step 261 and 240 instead of 228 and 224 [5 steps] |
 
 The other stacking tasks finish within 5 steps of 2.1, with blocks within 0.4 mm.
 
@@ -120,8 +120,8 @@ nothing in this package changed. After confirming that, re-record them there wit
 Per `env.step` (20 physics steps), 1/3/5 blocks:
 
 - mujoco-py 2.1: 1.1 / 1.6 / 2.1 ms.
-- Port (default, box-box emulation off): 2.0 / 2.4 / 2.7 ms.
-- Port with `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`: 4.5 / 6.9 / 9.4 ms.
+- Port (default, box-box emulation off): 2.1 / 2.3 / 2.7 ms.
+- Port with `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`: 4.6 / 6.9 / 9.9 ms.
 
 The emulation runs 2.1's box-box collider in Python on every physics step, which is
 where the time goes; its cost grows with the number of touching box pairs.

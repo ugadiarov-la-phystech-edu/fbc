@@ -100,9 +100,9 @@ BOXBOX_DEPTH_DIFFERENCES = {
                       "[1e-3], the observation by 3.8e-2 [2.5e-2] and block orientations (as "
                       "matrices) by 2.2e-2 [1e-2]",
     "task_n3_tower_s2": "the scripted controller still builds the tower, but at "
-                        "step 260 instead of 228 [5 steps], so rewards agree on 83% of steps [95%]",
+                        "step 261 instead of 228 [5 steps], so rewards agree on 82% of steps [95%]",
     "task_n3_multi_s2": "the scripted controller still completes the task, but at "
-                        "step 241 instead of 224 [5 steps], so rewards agree on 88% of steps [95%]",
+                        "step 240 instead of 224 [5 steps], so rewards agree on 89% of steps [95%]",
     "collision_boxbox": "MuJoCo 4.1's own box-box collider: full depth, no repeated "
                         "corners, other edge-edge points (counts differ by up to 5)",
 }
