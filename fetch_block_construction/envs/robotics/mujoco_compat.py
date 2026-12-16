@@ -152,8 +152,9 @@ def _update_inputs(model, data):
 def mj_forward(model, data):
     """MuJoCo 2.1's mj_forward on MuJoCo 4.1.
 
-    Inputs are updated in place, weld rows and box-box contacts are restored as 2.1
-    made them (``mujoco21_constraints``), and the warm start is set to the result.
+    Inputs are updated in place, weld rows and contacts (margins, and box-box points if
+    emulated) are restored as 2.1 made them (``mujoco21_constraints``), and the warm start
+    is set to the result.
     """
     _update_inputs(model, data)
     mujoco.mj_forward(model, data)
@@ -171,7 +172,7 @@ def mj_step(model, data):
     """
     _update_inputs(model, data)
     if model.opt.integrator == _RK4:
-        warnings.warn("RK4: MuJoCo 2.1's weld rows and box-box contacts are not restored",
+        warnings.warn("RK4: MuJoCo 2.1's weld rows and contacts are not restored",
                       stacklevel=2)
         mujoco.mj_step(model, data)
         return
@@ -208,6 +209,11 @@ def load_model_from_xml(xml_string):
     return PyMjModel(model)
 
 
+def _raw(model):
+    """The mujoco.MjModel behind ``model`` (a PyMjModel or already a raw model)."""
+    return model._model if isinstance(model, PyMjModel) else model
+
+
 def set_weld_relpose(model, eq_id, pos=(0.0, 0.0, 0.0), quat=(1.0, 0.0, 0.0, 0.0)):
     """Set the relative pose of weld ``eq_id`` (MuJoCo 2.1's ``eq_data[eq_id, 0:7]``).
 
@@ -216,7 +222,7 @@ def set_weld_relpose(model, eq_id, pos=(0.0, 0.0, 0.0), quat=(1.0, 0.0, 0.0, 0.0
     zeroed (2.1 welded the body frames), torquescale is kept, and the flag is cleared so
     a later ``mj_setConst`` does not overwrite the pose set here, which 2.1 never did.
     """
-    raw = model._model if isinstance(model, PyMjModel) else model
+    raw = _raw(model)
     data = raw.eq_data[eq_id]
     data[0:3] = 0.0
     data[3:6] = pos
@@ -853,7 +859,7 @@ class Texture:
     __slots__ = ("id", "type", "height", "width", "tex_adr", "nchannel", "_data")
 
     def __init__(self, model, tex_id):
-        raw = model._model if isinstance(model, PyMjModel) else model
+        raw = _raw(model)
         self.id = tex_id
         self.type = _TEXTURE_TYPES[raw.tex_type[tex_id]]
         self.height = int(raw.tex_height[tex_id])
@@ -940,5 +946,5 @@ class TextureModder:
 
 def _material_texture(model, mat_id):
     """The material's texture id (2.1's ``mat_texid``; now its RGB texture slot)."""
-    raw = model._model if isinstance(model, PyMjModel) else model
+    raw = _raw(model)
     return int(raw.mat_texid[mat_id, int(mujoco.mjtTextureRole.mjTEXROLE_RGB)])

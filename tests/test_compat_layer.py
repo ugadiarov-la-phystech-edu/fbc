@@ -95,8 +95,7 @@ def test_coinciding_faces_repeat_corners_like_mujoco21(monkeypatch, emulate):
     """2.1's collider repeats corners of two equal blocks stacked into each other (which
     ones depends on rounding: tests/fbc_testlib/probes_collision.py has 2.1's sets)."""
     monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", emulate)
-    model = mujoco.MjModel.from_xml_string(STACKED)
-    data = mujoco.MjData(model)
+    model, data = _settled(STACKED, steps=0)
     compat.mj_forward(model, data)
     assert data.ncon > 4 if emulate else data.ncon == 4
     assert len({tuple(p) for p in data.contact.pos[:data.ncon].round(12)}) == 4
@@ -118,8 +117,7 @@ CAPSULES = """
 def test_contact_margin_is_the_larger_geom_margin_like_mujoco21(monkeypatch, emulate, gap, contacts):
     """4.1 adds the two margins (contacts from 2 mm here); 2.1 took the larger (1 mm)."""
     monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", emulate)
-    model = mujoco.MjModel.from_xml_string(CAPSULES)
-    data = mujoco.MjData(model)
+    model, data = _settled(CAPSULES, steps=0)
     data.qpos[9] += gap    # the upper capsule's z: surfaces this far apart
     mujoco.mj_forward(model, data)
     assert data.ncon == 1 and data.contact.includemargin[0] == 0.002   # MuJoCo 4.1 alone
@@ -145,8 +143,7 @@ CONVEX = """
 def test_convex_contacts_are_found_with_the_larger_margin_like_mujoco21(margins):
     """The libccd collider grows both shapes by half the pair's margin, so the margin moves
     contact points too: each pair's contacts equal those MuJoCo finds for 2.1's margin."""
-    model = mujoco.MjModel.from_xml_string(CONVEX.format(*margins))
-    data = mujoco.MjData(model)
+    model, data = _settled(CONVEX.format(*margins), steps=0)
     compat.mj_forward(model, data)
     found = {}
     for i in range(data.ncon):

@@ -25,8 +25,8 @@ points (see ``mujoco21_boxbox``).
 replaces box-box contacts with those of 2.1's collider. MuJoCo then rebuilds the
 constraints from them, which it does as 2.1 did for contacts.
 
-Weld rows are rebuilt as MuJoCo 4.1's mj_makeImpedance and mj_referenceConstraint
-build them, and the solver's per-island copies refreshed. Not supported: the
+Weld rows keep MuJoCo 4.1's impedance (efc_KBIP) and get 2.1's R, D, diagA and plain
+reference acceleration; the solver's per-island copies are refreshed. Not supported: the
 "discrete" integrator (whose metric constraint model rescales R further), left
 unchanged.
 """
@@ -130,7 +130,8 @@ def restore_contacts(model, data, boxbox=True):
 
     Contacts sit at the start of mjData's arena, before the constraint arrays, so their
     number can change before the constraints are rebuilt (mj_makeConstraint,
-    mj_island, mj_projectConstraint as in the position stage, then the velocity stage).
+    mj_island, mj_projectConstraint as in the position stage, then the constraints'
+    velocities and reference accelerations).
     Contacts of explicit ``<pair>`` elements and of flexes, and box pairs 4.1 found no
     contact for, are left as they are.
     """
@@ -168,8 +169,10 @@ def restore_contacts(model, data, boxbox=True):
     first = contact.dist            # dist is mjContact's first member
     size, address = first.strides[0], first.ctypes.data
     rows = _bytes(address, size, ncon).copy()
-    again = _recollide(model, data, recollide, address, size) if recollide else {}
+    again = _recollide(model, data, recollide, margin_g, override is not None, address, size) \
+        if recollide else {}
     body = model.geom_bodyid.tolist()
+    xpos, xmat, size3 = data.geom_xpos, data.geom_xmat, model.geom_size
     new_rows = []
     include_at = {}  # new index -> 2.1's includemargin
     points = {}      # new index -> (dist, geoms, pos, frame) from 2.1's box-box collider
@@ -191,9 +194,8 @@ def restore_contacts(model, data, boxbox=True):
                 new_rows.append(row)
             continue
         for dist, pos, frame in mujoco21_boxbox.contacts(
-                data.geom_xpos[g1].tolist(), data.geom_xmat[g1].tolist(), model.geom_size[g1].tolist(),
-                data.geom_xpos[g2].tolist(), data.geom_xmat[g2].tolist(), model.geom_size[g2].tolist(),
-                margin):
+                xpos[g1].tolist(), xmat[g1].tolist(), size3[g1].tolist(),
+                xpos[g2].tolist(), xmat[g2].tolist(), size3[g2].tolist(), margin):
             include_at[len(new_rows)] = include
             points[len(new_rows)] = (dist, (g1, g2), pos, frame)
             new_rows.append(rows[n])
@@ -223,25 +225,29 @@ def restore_contacts(model, data, boxbox=True):
     mujoco.mj_makeConstraint(model, data)
     mujoco.mj_island(model, data)
     mujoco.mj_projectConstraint(model, data)
-    mujoco.mj_fwdVelocity(model, data)
+    # the only part of the velocity stage that depends on the constraints
+    mujoco.mj_referenceConstraint(model, data)
     return True
 
 
-def _recollide(model, data, pairs, address, size):
+def _recollide(model, data, pairs, m, override, address, size):
     """The contacts MuJoCo finds for ``pairs`` ((g1, g2) -> 2.1's margin) with 2.1's margin.
 
+    ``m`` is the geoms' margins as a list, ``override`` whether the margin override is on.
     Returns (g1, g2) -> mjContact structs as byte rows. 4.1's collider looks
     ``margin1 + margin2 + gap1 + gap2`` far (with the margin override, ``o_margin`` plus
     the gaps), so mj_collision runs again with margins and gaps set to make that sum
     2.1's margin: gaps zeroed, margins halved on geoms paired with another geom that has
     one (the robot's links share theirs). A pair this does not serve gets a pass of its
-    own. mj_collision clears the constraints, which the caller rebuilds anyway.
+    own. Only these geoms collide in those passes (the others' contype and conaffinity
+    are cleared). mj_collision clears the constraints, which the caller rebuilds anyway.
     """
-    override = bool(model.opt.enableflags & _ENBL_OVERRIDE)
     margin, gap = model.geom_margin, model.geom_gap
+    contype, conaffinity = model.geom_contype, model.geom_conaffinity
     geoms = sorted({g for pair in pairs for g in pair})
-    saved_margin, saved_gap = margin[geoms].copy(), gap[geoms].copy()
-    m = margin.tolist()
+    others = np.ones(model.ngeom, bool)
+    others[geoms] = False
+    saved = (margin[geoms].copy(), gap[geoms].copy(), contype.copy(), conaffinity.copy())
     halve = {g for g1, g2 in pairs if m[g1] and m[g2] for g in (g1, g2)}
 
     def collide(wanted):
@@ -256,6 +262,8 @@ def _recollide(model, data, pairs, address, size):
         return found
 
     try:
+        contype[others] = 0
+        conaffinity[others] = 0
         gap[geoms] = 0
         margin[geoms] = [m[g] / 2 if g in halve else m[g] for g in geoms]
         served = {pair for pair, target in pairs.items()
@@ -266,5 +274,5 @@ def _recollide(model, data, pairs, address, size):
                 margin[g1], margin[g2] = target, 0
                 found.update(collide({(g1, g2)}))
     finally:
-        margin[geoms], gap[geoms] = saved_margin, saved_gap
+        margin[geoms], gap[geoms], contype[:], conaffinity[:] = saved
     return found

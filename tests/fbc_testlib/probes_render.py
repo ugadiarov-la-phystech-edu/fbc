@@ -1,7 +1,7 @@
 """Probes for offscreen rendering: env.render, raw sim.render with depth and segmentation."""
 import numpy as np
 
-from fbc_testlib import backend, goldens, scenarios
+from fbc_testlib import backend, goldens, probes_api, scenarios
 from fbc_testlib.goldens import KeyResult, Tol
 from fbc_testlib.registry import register
 
@@ -65,11 +65,7 @@ def texture_modder(num_blocks, seed):
     modder.set_noise("skybox", [255, 0, 0], [0, 0, 255], fraction=0.25)
     out["skybox_red_blue"] = np.array(texture.bitmap)
     out["rgb_red_blue"] = np.array(sim.render(64, 64, camera_name=CAMERA))
-    try:
-        modder.get_texture("object0")
-        out["geom_without_texture"] = np.array("ok")
-    except Exception as exc:  # noqa: BLE001
-        out["geom_without_texture"] = np.array(type(exc).__name__)
+    out["geom_without_texture"] = probes_api._outcome(lambda: modder.get_texture("object0"))
     return out
 
 

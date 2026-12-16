@@ -72,8 +72,8 @@ KNOWN_PORT_DIFFERENCES = {}
 # collider reported half the depth of face-to-face contacts, so its blocks sank twice as
 # deep into the table and into each other, and it made other contact points. Without the
 # emulation they rest at MuJoCo 4.1's correct depth, a few tenths of a millimetre higher,
-# and contacts push back harder. The
-# numbers are the measured deviations (tolerances in brackets).
+# and contacts push back harder. The numbers are the measured deviations (tolerances in
+# brackets).
 BOXBOX_DEPTH_DIFFERENCES = {
     "init_n1": "the block rests 0.19 mm higher, so height_offset, the sampled "
                "goals and the reset observation differ by 1.9e-4 m [1.5e-4]",
