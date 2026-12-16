@@ -120,3 +120,25 @@ def test_weld_rows_use_the_plain_reference_acceleration():
     k, b, imp = (data.efc_KBIP[rows, i] for i in range(3))
     np.testing.assert_allclose(data.efc_aref[rows], -b * data.efc_vel[rows] - k * imp * data.efc_pos[rows],
                                rtol=1e-12, atol=1e-12)
+
+
+def test_texture_bitmap_is_a_view_of_the_rgb_channels(tmp_path):
+    """MuJoCo 4 textures may have 4 channels: the bitmap writes RGB and keeps alpha."""
+    from PIL import Image
+    alpha = np.arange(8, dtype=np.uint8).reshape(2, 4) * 30
+    pixels = np.dstack([np.full((2, 4, 3), 200, dtype=np.uint8), alpha])
+    Image.fromarray(pixels, "RGBA").save(tmp_path / "rgba.png")
+    model = mujoco.MjModel.from_xml_string(f"""
+<mujoco><asset>
+  <texture name="rgba" type="2d" file="{tmp_path / 'rgba.png'}" nchannel="4"/>
+  <texture name="sky" type="skybox" builtin="flat" rgb1="0 1 0" width="4" height="4"/>
+</asset></mujoco>""")
+    sim = compat.MjSim(model)
+    rgba = compat.Texture(sim.model, 0)
+    assert (rgba.nchannel, rgba.type, rgba.bitmap.shape) == (4, "2d", (2, 4, 3))
+    rgba.bitmap[...] = (1, 2, 3)
+    texels = model.tex_data[:32].reshape(2, 4, 4)
+    assert (texels[..., :3] == (1, 2, 3)).all()
+    np.testing.assert_array_equal(texels[..., 3], alpha)
+    modder = compat.TextureModder(sim, random_state=0)
+    assert modder.get_texture("skybox").id == 1

@@ -50,6 +50,29 @@ def sim_render(num_blocks, seed):
     return out
 
 
+def texture_modder(num_blocks, seed):
+    """TextureModder: noise on the skybox, uploaded to the render contexts and rendered."""
+    env = _scene(num_blocks, seed, steps=0)
+    sim = env.sim
+    out = {"render_contexts_before": np.array(len(sim.render_contexts))}
+    modder = backend.TextureModder(sim, random_state=seed)
+    out["skybox_random_noise"] = np.array(modder.rand_noise("skybox"))
+    out["render_contexts_after"] = np.array(len(sim.render_contexts))
+    texture = modder.get_texture("skybox")
+    out["skybox_texture"] = {"id": np.array(texture.id), "type": np.array(texture.type),
+                             "shape": np.array(texture.bitmap.shape)}
+    out["rgb_random_noise"] = np.array(sim.render(64, 64, camera_name=CAMERA))
+    modder.set_noise("skybox", [255, 0, 0], [0, 0, 255], fraction=0.25)
+    out["skybox_red_blue"] = np.array(texture.bitmap)
+    out["rgb_red_blue"] = np.array(sim.render(64, 64, camera_name=CAMERA))
+    try:
+        modder.get_texture("object0")
+        out["geom_without_texture"] = np.array("ok")
+    except Exception as exc:  # noqa: BLE001
+        out["geom_without_texture"] = np.array(type(exc).__name__)
+    return out
+
+
 # The reference rasterises on the GPU and is not bit-exact between runs: a few pixels
 # move by one intensity level. It must stay within these limits.
 REF_RGB_MAX = 2
@@ -120,3 +143,4 @@ def compare_render(actual, golden, policy):
 register("render_env_n3_reset", CATEGORY, lambda: env_render(3, 0, 0), compare=compare_render)
 register("render_env_n2_moved", CATEGORY, lambda: env_render(2, 1, 8), compare=compare_render)
 register("render_sim_n3", CATEGORY, lambda: sim_render(3, 2), compare=compare_render)
+register("render_texture_modder", CATEGORY, lambda: texture_modder(2, 0), compare=compare_render)

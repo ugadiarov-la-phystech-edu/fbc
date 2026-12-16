@@ -13,6 +13,8 @@ the subset of its API they (and code built on them) use, with mujoco-py's semant
 * ``sim.get_state()`` / ``sim.set_state()`` with :class:`MjSimState`
 * offscreen ``sim.render(width, height, camera_name=..., depth=..., segmentation=...)``
   returning the same bottom-up image layout as mujoco-py
+* :class:`TextureModder` (part of ``mujoco_py.modder``): random noise on a texture,
+  uploaded to the simulation's render contexts
 
 The raw ``mujoco.MjModel`` / ``mujoco.MjData`` are available as ``sim.mj_model`` and
 ``sim.mj_data``.
@@ -41,7 +43,7 @@ from fetch_block_construction.envs.robotics import mujoco21_constraints  # noqa:
 __all__ = [
     "MujocoException", "const", "load_model_from_path", "load_model_from_xml", "MjSim",
     "MjSimState", "PyMjModel", "PyMjData", "MjRenderContextOffscreen", "MjViewer",
-    "set_weld_relpose", "mj_forward", "mj_step",
+    "TextureModder", "set_weld_relpose", "mj_forward", "mj_step",
 ]
 
 
@@ -803,6 +805,11 @@ class MjRenderContextOffscreen:
             return image, depth_img
         return image
 
+    def upload_texture(self, tex_id):
+        """Upload texture ``tex_id`` to the GPU (after its texels changed)."""
+        self._gl.make_current()
+        mujoco.mjr_uploadTexture(self.sim.mj_model, self.con, tex_id)
+
 
 class MjViewer:
     """Minimal stand-in for mujoco_py.MjViewer, using MuJoCo's passive viewer.
@@ -826,3 +833,111 @@ class MjViewer:
 
     def close(self):
         self._handle.close()
+
+
+# --------------------------------------------------------------------------------------
+# Texture modder (the part of mujoco_py.modder that randomises texture colours)
+# --------------------------------------------------------------------------------------
+
+_TEXTURE_TYPES = ("2d", "cube", "skybox")  # mjtTexture
+
+
+class Texture:
+    """A texture's texels as a writable view, as mujoco_py.modder.Texture.
+
+    MuJoCo 2.1 stored RGB texels in ``tex_rgb``; they are now in ``tex_data`` with
+    ``tex_nchannel`` channels per texel. ``bitmap`` is the RGB part, (height, width, 3).
+    """
+
+    __slots__ = ("id", "type", "height", "width", "tex_adr", "nchannel", "_data")
+
+    def __init__(self, model, tex_id):
+        raw = model._model if isinstance(model, PyMjModel) else model
+        self.id = tex_id
+        self.type = _TEXTURE_TYPES[raw.tex_type[tex_id]]
+        self.height = int(raw.tex_height[tex_id])
+        self.width = int(raw.tex_width[tex_id])
+        self.tex_adr = int(raw.tex_adr[tex_id])
+        self.nchannel = int(raw.tex_nchannel[tex_id])
+        self._data = raw.tex_data
+
+    @property
+    def bitmap(self):
+        size = self.height * self.width * self.nchannel
+        texels = self._data[self.tex_adr:self.tex_adr + size]
+        return texels.reshape((self.height, self.width, self.nchannel))[..., :3]
+
+
+class TextureModder:
+    """mujoco_py.modder.TextureModder, limited to random noise (``rand_noise`` /
+    ``set_noise``) and what it needs. Changed textures are uploaded to every render
+    context of the simulation; as in mujoco-py, an offscreen context is created first if
+    the simulation has none.
+    """
+
+    def __init__(self, sim, random_state=None):
+        self.sim = sim
+        if random_state is None:
+            self.random_state = np.random.RandomState()
+        elif isinstance(random_state, int):
+            self.random_state = np.random.RandomState(random_state)
+        else:
+            self.random_state = random_state
+        self.textures = [Texture(sim.model, i) for i in range(sim.model.ntex)]
+
+    @property
+    def model(self):
+        return self.sim.model
+
+    def get_texture(self, name):
+        """The skybox texture for ``'skybox'``, otherwise the texture of geom ``name``."""
+        if name == "skybox":
+            tex_id = -1
+            for i, texture in enumerate(self.textures):
+                if texture.type == "skybox":
+                    tex_id = i
+            assert tex_id >= 0, "Model has no skybox"
+        else:
+            geom_id = self.model.geom_name2id(name)
+            mat_id = self.model.geom_matid[geom_id]
+            assert mat_id >= 0, "Geom has no assigned material"
+            tex_id = _material_texture(self.model, mat_id)
+            assert tex_id >= 0, "Material has no assigned texture"
+        return self.textures[tex_id]
+
+    def set_noise(self, name, rgb1, rgb2, fraction=0.9):
+        """Fill with ``rgb1``, then paint a random ``fraction`` of the texels ``rgb2``."""
+        bitmap = self.get_texture(name).bitmap
+        h, w = bitmap.shape[:2]
+        mask = self.random_state.uniform(size=(h, w)) < fraction
+        bitmap[..., :] = np.asarray(rgb1)
+        bitmap[mask, :] = np.asarray(rgb2)
+        self.upload_texture(name)
+        return bitmap
+
+    def rand_noise(self, name):
+        fraction = 0.1 + self.random_state.uniform() * 0.8
+        rgb1, rgb2 = self.get_rand_rgb(2)
+        return self.set_noise(name, rgb1, rgb2, fraction)
+
+    def get_rand_rgb(self, n=1):
+        def _rand_rgb():
+            return np.array(self.random_state.uniform(size=3) * 255, dtype=np.uint8)
+
+        if n == 1:
+            return _rand_rgb()
+        return tuple(_rand_rgb() for _ in range(n))
+
+    def upload_texture(self, name):
+        """Upload the texture to the GPU so that rendering shows the change."""
+        texture = self.get_texture(name)
+        if not self.sim.render_contexts:
+            MjRenderContextOffscreen(self.sim)
+        for render_context in self.sim.render_contexts:
+            render_context.upload_texture(texture.id)
+
+
+def _material_texture(model, mat_id):
+    """The material's texture id (2.1's ``mat_texid``; now its RGB texture slot)."""
+    raw = model._model if isinstance(model, PyMjModel) else model
+    return int(raw.mat_texid[mat_id, int(mujoco.mjtTextureRole.mjTEXROLE_RGB)])

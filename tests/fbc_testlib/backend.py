@@ -19,6 +19,7 @@ if IS_REFERENCE:
     import mujoco_py
     from mujoco_py import functions as _fn
     from mujoco_py.builder import MujocoException
+    from mujoco_py.modder import TextureModder
 
     _OBJ = {
         "body": mujoco_py.const.OBJ_BODY,
@@ -37,7 +38,7 @@ if IS_REFERENCE:
 else:
     import mujoco
     from fetch_block_construction.envs.robotics import mujoco_compat as compat
-    from fetch_block_construction.envs.robotics.mujoco_compat import MujocoException
+    from fetch_block_construction.envs.robotics.mujoco_compat import MujocoException, TextureModder
 
     _OBJ = {
         "body": mujoco.mjtObj.mjOBJ_BODY,

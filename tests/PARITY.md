@@ -21,7 +21,7 @@ Run `python tests/parity_report.py --keys` under either interpreter for the live
 | The solver read `efc_R` / `efc_D` directly | it works on per-island copies of `efc_R` / `efc_D`, gathered before the rows can be patched | the patched rows are gathered again |
 | `mj_forward` sets `qacc_warmstart = qacc` | does not | `mujoco_compat.mj_forward` copies it |
 | `ctrl` clamped in place to `ctrlrange`, `mocap_quat` normalised in place | both done on internal copies | `mujoco_compat.mj_step` / `mj_forward` update the arrays first |
-| mujoco-py API: `sim.model/data` accessors, name errors, views vs copies, `MujocoException` after the substeps on the first occurrence of a warning, `get/set_state`, offscreen `render` with depth and segmentation | — | `mujoco_compat` (sources: mujoco-py's `mjsim.pyx`, `generated/wrappers.pxi`, `mjrendercontext.pyx`) |
+| mujoco-py API: `sim.model/data` accessors, name errors, views vs copies, `MujocoException` after the substeps on the first occurrence of a warning, `get/set_state`, offscreen `render` with depth and segmentation, `TextureModder.rand_noise` / `set_noise` with `upload_texture` | — | `mujoco_compat` (sources: mujoco-py's `mjsim.pyx`, `generated/wrappers.pxi`, `mjrendercontext.pyx`, `modder.py`) |
 
 The weld fixes together make a free-space physics step identical to 2.1. With contacts
 disabled, one `mj_step` from 80 recorded states differs by at most 2.4e-10 in `qacc` and
