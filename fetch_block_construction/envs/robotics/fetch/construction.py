@@ -3,7 +3,7 @@ from gym import utils as gym_utils
 from fetch_block_construction.envs.robotics import utils
 from fetch_block_construction.envs.robotics import fetch_env, rotations
 import numpy as np
-import mujoco_py
+from fetch_block_construction.envs.robotics import mujoco_compat
 from .xml import generate_xml
 import tempfile
 
@@ -445,7 +445,7 @@ class FetchBlockConstructionEnv(fetch_env.FetchEnv, gym_utils.EzPickle):
         self._set_action(action)
         try:
             self.sim.step()
-        except mujoco_py.builder.MujocoException as e:
+        except mujoco_compat.MujocoException as e:
             print(e)
             print(F"action {action}")
         self._step_callback()

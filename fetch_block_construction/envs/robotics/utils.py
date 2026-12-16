@@ -2,9 +2,9 @@ import numpy as np
 
 from gym import error
 try:
-    import mujoco_py
+    from fetch_block_construction.envs.robotics import mujoco_compat
 except ImportError as e:
-    raise error.DependencyNotInstalled("{}. (HINT: you need to install mujoco_py, and also perform the setup instructions here: https://github.com/openai/mujoco-py/.)".format(e))
+    raise error.DependencyNotInstalled("{}. (HINT: you need to install mujoco, e.g. `pip install mujoco`.)".format(e))
 
 
 def robot_get_obs(sim):
@@ -61,9 +61,8 @@ def reset_mocap_welds(sim):
     """
     if sim.model.nmocap > 0 and sim.model.eq_data is not None:
         for i in range(sim.model.eq_data.shape[0]):
-            if sim.model.eq_type[i] == mujoco_py.const.EQ_WELD:
-                sim.model.eq_data[i, :] = np.array(
-                    [0., 0., 0., 1., 0., 0., 0.])
+            if sim.model.eq_type[i] == mujoco_compat.const.EQ_WELD:
+                mujoco_compat.set_weld_relpose(sim.model, i, pos=[0., 0., 0.], quat=[1., 0., 0., 0.])
     sim.forward()
 
 
@@ -79,7 +78,7 @@ def reset_mocap2body_xpos(sim):
     for eq_type, obj1_id, obj2_id in zip(sim.model.eq_type,
                                          sim.model.eq_obj1id,
                                          sim.model.eq_obj2id):
-        if eq_type != mujoco_py.const.EQ_WELD:
+        if eq_type != mujoco_compat.const.EQ_WELD:
             continue
 
         mocap_id = sim.model.body_mocapid[obj1_id]

@@ -13,6 +13,23 @@
 1. From the project root: 
 `pip install -e .`
 
+This branch runs on the official MuJoCo Python bindings (`mujoco` 4.1) instead of
+mujoco-py 2.1; no MuJoCo binaries or licence key are needed. `env.sim` keeps the
+mujoco-py interface (`sim.model`, `sim.data.get_site_xpos(...)`, `sim.get_state()`, ...)
+through `fetch_block_construction/envs/robotics/mujoco_compat.py`, which also reproduces
+MuJoCo 2.1 behaviour that later versions changed. Headless rendering uses EGL by default
+(set `MUJOCO_GL` to choose another backend).
+
+How close the port is to mujoco-py 2.1, and what still differs, is measured by the test
+suite and summarised in [tests/PARITY.md](tests/PARITY.md). For faster simulation at a
+small cost in parity, set
+`fetch_block_construction.envs.robotics.mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH = False`.
+
+## Tests
+`pip install -e .[test]`, then `python -m pytest`. The goldens in `tests/golden/` were
+recorded with mujoco-py 2.1 (`tests/record_goldens.py`, run under the original code);
+`python tests/parity_report.py --keys` prints the measured differences.
+
 ## Docker Build
 Building the Docker image is optional, but makes it much easier to continuously deploy to EC2, GCP, etc. The Docker image is designed to support `rlkit-relational`. The example scripts there will ask you to input the name of your Docker image.
 

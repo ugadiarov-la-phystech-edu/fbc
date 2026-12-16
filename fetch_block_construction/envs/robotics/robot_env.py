@@ -7,9 +7,9 @@ from gym import error, spaces
 from gym.utils import seeding
 
 try:
-    import mujoco_py
+    from fetch_block_construction.envs.robotics import mujoco_compat
 except ImportError as e:
-    raise error.DependencyNotInstalled("{}. (HINT: you need to install mujoco_py, and also perform the setup instructions here: https://github.com/openai/mujoco-py/.)".format(e))
+    raise error.DependencyNotInstalled("{}. (HINT: you need to install mujoco, e.g. `pip install mujoco`.)".format(e))
 
 
 class RobotEnv(gym.GoalEnv):
@@ -23,8 +23,8 @@ class RobotEnv(gym.GoalEnv):
 
         # print("FULL path")
         # print(fullpath)
-        model = mujoco_py.load_model_from_path(fullpath)
-        self.sim = mujoco_py.MjSim(model, nsubsteps=n_substeps)
+        model = mujoco_compat.load_model_from_path(fullpath)
+        self.sim = mujoco_compat.MjSim(model, nsubsteps=n_substeps)
 
         # Turn off mocap
         for body_idx1, val in enumerate(self.sim.model.body_mocapid):
@@ -135,7 +135,7 @@ class RobotEnv(gym.GoalEnv):
 
     def _get_viewer(self):
         if self.viewer is None:
-            self.viewer = mujoco_py.MjViewer(self.sim)
+            self.viewer = mujoco_compat.MjViewer(self.sim)
             self._viewer_setup()
         return self.viewer
 

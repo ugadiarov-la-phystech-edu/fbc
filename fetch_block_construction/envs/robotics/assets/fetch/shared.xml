@@ -1,4 +1,10 @@
 <mujoco>
+    <!-- MuJoCo 2.1 defaults that later versions changed, pinned so the scene renders the same. -->
+    <visual>
+        <headlight active="1"></headlight>
+        <quality shadowsize="1024"></quality>
+    </visual>
+
     <asset>
         <texture type="skybox" builtin="gradient" rgb1="0.44 0.85 0.56" rgb2="0.46 0.87 0.58" width="32" height="32"></texture>
         <texture name="texture_block" file="block.png" gridsize="3 4" gridlayout=".U..LFRB.D.."></texture>
@@ -54,7 +60,8 @@
     <default>
         <default class="robot0:fetch">
             <geom margin="0.001" material="robot0:geomMat" rgba="1 1 1 1" solimp="0.99 0.99 0.01" solref="0.01 1" type="mesh" user="0"></geom>
-            <joint armature="1" damping="50" frictionloss="0" stiffness="0"></joint>
+            <!-- limited="false" was MuJoCo 2.1's default; since 3.0 a range alone makes a joint limited. -->
+            <joint armature="1" damping="50" frictionloss="0" stiffness="0" limited="false"></joint>
             
             <default class="robot0:fetchGripper">
                 <geom condim="4" margin="0.001" type="box" user="0" rgba="0.356 0.361 0.376 1.0"></geom>
