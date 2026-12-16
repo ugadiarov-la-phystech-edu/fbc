@@ -60,7 +60,7 @@ RGB_MEAN_ABS = 3.0      # mean |diff| over all pixels and channels, in 0..255 un
 RGB_BAD_FRACTION = 0.01  # fraction of pixels whose max channel diff exceeds RGB_BAD_LEVEL
 RGB_BAD_LEVEL = 40
 DEPTH_ABS = 1e-3        # depth-buffer units (0..1, non-linear)
-SEG_MATCH = 0.99
+SEG_BOUNDARY_PX = 1      # segmentation may differ only this close to an object boundary
 
 
 def _rgb_result(key, a, g):
@@ -79,6 +79,23 @@ def _rgb_result(key, a, g):
                      "" if ok else f"mean |diff| {mean_abs:.2f}, {bad:.2%} of pixels off by > {RGB_BAD_LEVEL}")
 
 
+def _seg_result(key, a, g):
+    """Labels must match away from object boundaries; rasterisation may move edges."""
+    if a.shape != g.shape:
+        return KeyResult(key, Tol(), False, np.inf, np.inf, f"shape {a.shape} != {g.shape}")
+    differ = np.any(a != g, axis=-1)
+    label = g[..., 0].astype(np.int64) * (1 << 32) + g[..., 1]
+    near_edge = np.zeros_like(differ)
+    r = SEG_BOUNDARY_PX
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            near_edge |= np.roll(label, (dy, dx), axis=(0, 1)) != label
+    off_edge = int((differ & ~near_edge).sum())
+    ok = off_edge == 0
+    return KeyResult(key, Tol(atol=0), ok, float(off_edge), float(differ.mean()),
+                     "" if ok else f"{off_edge} pixels differ away from object boundaries")
+
+
 def compare_render(actual, golden, policy):
     results = []
     for key in sorted(golden):
@@ -92,12 +109,9 @@ def compare_render(actual, golden, policy):
         elif key.startswith("depth"):
             results.append(goldens.compare_key(key, a, g, Tol(atol=DEPTH_ABS)))
         elif key.startswith("seg"):
-            match = float(np.mean(np.all(a == g, axis=-1))) if a.shape == g.shape else 0.0
-            ok = match >= SEG_MATCH
-            results.append(KeyResult(key, Tol(atol=1 - SEG_MATCH), ok, 1 - match, 0.0,
-                                     "" if ok else f"segmentation matches on {match:.2%} of pixels"))
+            results.append(_seg_result(key, a, g))
         elif key.startswith("full_state_after"):
-            results.append(goldens.compare_key(key, a, g, Tol(atol=1e-4)))
+            results.append(goldens.compare_key(key, a, g, policy.for_key(key)))
         else:
             results.append(goldens.compare_key(key, a, g, goldens.EXACT))
     return results

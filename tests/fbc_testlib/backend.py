@@ -34,6 +34,7 @@ if IS_REFERENCE:
     EQ_WELD = mujoco_py.const.EQ_WELD
 else:
     import mujoco
+    from fetch_block_construction.envs.robotics import mujoco_compat as compat
     from fetch_block_construction.envs.robotics.mujoco_compat import MujocoException
 
     _OBJ = {
@@ -74,8 +75,7 @@ def load_model(path):
     """Load a model the way the package under test does."""
     if IS_REFERENCE:
         return mujoco_py.MjSim(mujoco_py.load_model_from_path(str(path)))
-    from fetch_block_construction.envs.robotics import mujoco_compat
-    return mujoco_compat.MjSim(mujoco_compat.load_model_from_path(str(path)))
+    return compat.MjSim(compat.load_model_from_path(str(path)))
 
 
 def _arr(value, n=None):
@@ -102,21 +102,19 @@ def set_full_state(sim, state):
         target[...] = np.asarray(state[name]).reshape(np.shape(target))
 
 
+# One physics step / forward pass on the raw handles, bypassing MjSim's mujoco-py
+# conveniences (warning check, in-place input updates, warm-start copy). On the port
+# this is the compat layer's mj_step/mj_forward: the engine call plus its 2.1 weld fix.
 def forward_raw(sim):
     m, d = raw(sim)
-    if IS_REFERENCE:
-        _fn.mj_forward(m, d)
-    else:
-        mujoco.mj_forward(m, d)
+    (_fn if IS_REFERENCE else compat).mj_forward(m, d)
 
 
 def step_raw(sim, n=1):
     m, d = raw(sim)
+    step = (_fn if IS_REFERENCE else compat).mj_step
     for _ in range(n):
-        if IS_REFERENCE:
-            _fn.mj_step(m, d)
-        else:
-            mujoco.mj_step(m, d)
+        step(m, d)
 
 
 def inject_state(sim, state):
@@ -154,6 +152,16 @@ def count(sim, kind):
 def names(sim, kind):
     """Names of all objects of a kind in id order; unnamed objects give ''."""
     return [id2name(sim, kind, i) or "" for i in range(count(sim, kind))]
+
+
+def exclude_pairs(sim):
+    """Excluded body pairs. The packed signature was 1-based in 2.1 and is 0-based now."""
+    m, _ = raw(sim)
+    sig = np.array(m.exclude_signature, dtype=np.int64).reshape(-1)
+    pairs = np.stack([sig >> 16, sig & 0xFFFF], axis=1)
+    if IS_REFERENCE:
+        pairs = pairs - 1
+    return np.sort(pairs, axis=0) if len(pairs) else pairs
 
 
 def model_field(sim, name):

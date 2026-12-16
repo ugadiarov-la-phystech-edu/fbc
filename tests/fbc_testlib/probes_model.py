@@ -11,8 +11,10 @@ from fetch_block_construction.envs.robotics.fetch.xml import generate_xml
 
 CATEGORY = "model"
 
+# nuser_geom / nuser_actuator are left out: MuJoCo 2.1.0 dropped the (unused) user="..."
+# values of this model, later versions size them automatically and keep them.
 SIZE_FIELDS = ("nq", "nv", "nu", "na", "nbody", "njnt", "ngeom", "nsite", "ncam", "nlight",
-               "nmesh", "neq", "nmocap", "nmat", "ntex", "nexclude", "nuser_geom", "nuser_actuator")
+               "nmesh", "neq", "nmocap", "nmat", "ntex", "nexclude")
 
 OPT_FIELDS = ("timestep", "impratio", "tolerance", "gravity", "wind", "magnetic", "density",
               "viscosity", "integrator", "cone", "jacobian", "solver", "iterations", "noslip_iterations",
@@ -22,7 +24,7 @@ MODEL_FIELDS = (
     # bodies
     "body_parentid", "body_rootid", "body_mocapid", "body_jntnum", "body_jntadr", "body_dofnum",
     "body_dofadr", "body_geomnum", "body_geomadr", "body_pos", "body_quat", "body_ipos", "body_iquat",
-    "body_mass", "body_subtreemass", "body_inertia", "body_invweight0",
+    "body_mass", "body_subtreemass", "body_inertia",
     # joints and dofs
     "jnt_type", "jnt_qposadr", "jnt_dofadr", "jnt_bodyid", "jnt_limited", "jnt_range", "jnt_pos",
     "jnt_axis", "jnt_stiffness", "jnt_solref", "jnt_solimp", "jnt_margin",
@@ -30,8 +32,8 @@ MODEL_FIELDS = (
     "dof_invweight0", "qpos0", "qpos_spring",
     # geoms (pose fields of mesh geoms are compared separately, in body frame)
     "geom_type", "geom_bodyid", "geom_dataid", "geom_matid", "geom_group", "geom_contype",
-    "geom_conaffinity", "geom_condim", "geom_priority", "geom_size", "geom_friction", "geom_solref",
-    "geom_solimp", "geom_margin", "geom_gap", "geom_rgba", "geom_user",
+    "geom_conaffinity", "geom_condim", "geom_priority", "geom_friction", "geom_solref",
+    "geom_solimp", "geom_margin", "geom_gap", "geom_rgba",
     # sites, cameras, lights
     "site_type", "site_bodyid", "site_pos", "site_quat", "site_size", "site_rgba",
     "cam_mode", "cam_bodyid", "cam_pos", "cam_quat", "cam_fovy", "cam_ipd",
@@ -43,9 +45,9 @@ MODEL_FIELDS = (
     # actuators
     "actuator_trntype", "actuator_dyntype", "actuator_gaintype", "actuator_biastype",
     "actuator_trnid", "actuator_gear", "actuator_ctrllimited", "actuator_ctrlrange",
-    "actuator_forcelimited", "actuator_user", "actuator_length0", "actuator_acc0",
-    # equality and contact exclusion
-    "eq_type", "eq_obj1id", "eq_obj2id", "eq_solref", "eq_solimp", "exclude_signature",
+    "actuator_forcelimited", "actuator_length0", "actuator_acc0",
+    # equality constraints
+    "eq_type", "eq_obj1id", "eq_obj2id", "eq_solref", "eq_solimp",
     "tex_type", "tex_height", "tex_width",
 )
 
@@ -81,10 +83,23 @@ def dump_model(sim):
         fields[f] = backend.model_field(sim, f)
     for f in PRM_FIELDS:
         fields[f] = backend.model_field(sim, f)[:, :3]
+    # The port deliberately gives welded bodies their translational weight as rotational
+    # weight too (MuJoCo 2.1's weld regularisation); the step tests check the effect.
+    invweight = backend.model_field(sim, "body_invweight0")
+    welded = np.zeros(len(invweight), dtype=bool)
+    eq_type = backend.model_field(sim, "eq_type")
+    for i in np.nonzero(eq_type == 1)[0]:  # mjEQ_WELD
+        welded[[backend.model_field(sim, "eq_obj1id")[i], backend.model_field(sim, "eq_obj2id")[i]]] = True
+    fields["body_invweight0_trans"] = invweight[:, 0]
+    fields["body_invweight0_rot_unwelded"] = invweight[~welded, 1]
     fields["geom_pos_nonmesh"] = backend.model_field(sim, "geom_pos")[~geom_is_mesh]
     fields["geom_quat_nonmesh"] = backend.model_field(sim, "geom_quat")[~geom_is_mesh]
+    fields["geom_size_nonmesh"] = backend.model_field(sim, "geom_size")[~geom_is_mesh]
+    fields["exclude_pairs"] = backend.exclude_pairs(sim)
     out["fields"] = fields
+    # Derived from mesh vertices: compared with a float32-level tolerance.
     out["mesh_aabb"] = _mesh_geom_aabb(sim)
+    out["mesh_geom_size"] = backend.model_field(sim, "geom_size")[geom_is_mesh]
     out["weld_relpose"] = backend.weld_relpose(sim)
     out["weld_extra"] = backend.weld_extra(sim)
     return out
