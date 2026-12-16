@@ -55,17 +55,15 @@ PORT_POLICIES = {
         ("full_state_after/qpos", Tol(atol=5e-4)),
         ("full_state_after/qvel", Tol(atol=5e-3)))),
     "api": Policy(EXACT, overrides=(
-        # FetchSlide: 2.1's cylinder collider tips the puck over while settling.
-        ("slide/phys/*", Tol(atol=2.0)),
+        # FetchSlide starts with the fingers pressed into the table (box-box contacts):
+        # 3.3e-4 with the box-box depth emulation, 3.3e-3 without.
+        ("slide/phys/*", Tol(atol=7e-3)),
         ("*phys/*", Tol(atol=5e-4)))),
 }
 
 # Probes whose 2.1 outcome the port does not reproduce, with the reason. Their tests
 # are expected to fail on the port (strict: an unexpected pass fails too).
-KNOWN_PORT_DIFFERENCES = {
-    "task_n4_tower_s0": "2.1 completes the tower at step 354 of 380; the port's grasp "
-                        "contacts (box-box edge-edge points) differ and it runs out of steps",
-}
+KNOWN_PORT_DIFFERENCES = {}
 
 # Further differences while mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH is off (the
 # default; FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1 turns it on). MuJoCo 2.1 reported half
@@ -101,7 +99,7 @@ BOXBOX_DEPTH_DIFFERENCES = {
     "task_n3_tower_s2": "the scripted controller still builds the tower, but at "
                         "step 260 instead of 228 [5 steps], so rewards agree on 83% of steps [95%]",
     "task_n3_multi_s2": "the scripted controller still completes the task, but at "
-                        "step 264 instead of 224 [5 steps], so rewards agree on 80% of steps [95%]",
+                        "step 239 instead of 224 [5 steps], so rewards agree on 89% of steps [95%]",
 }
 
 

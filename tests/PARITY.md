@@ -14,6 +14,7 @@ Run `python tests/parity_report.py --keys` under either interpreter for the live
 |---|---|---|
 | A joint with `range` is unlimited unless `limited="true"` | `autolimits`: a range makes it limited | `limited="false"` in the `robot0:fetch` joint default (`shared.xml`) |
 | Headlight on, shadow map 1024 | headlight `auto`, shadow map 4096 | set explicitly in `shared.xml` |
+| Convex pairs without a dedicated collider (meshes, cylinder-box) go through libccd, one contact per pair | native convex collider, with extra contacts around the first (`multiccd`) | `<flag nativeccd="disable" multiccd="disable">` in `shared.xml` |
 | Weld `eq_data` = relpos(3), relquat(4) | anchor(3), relpos(3), relquat(4), torquescale, flags | `mujoco_compat.set_weld_relpose` writes the new layout |
 | Weld rows regularised with the body's translational `invweight0` in all 6 directions | rotational rows use the rotational weight (about 16x softer here) | `mujoco21_constraints.restore_weld_rows` rebuilds the rotational rows |
 | Weld reference acceleration `-B*vel - K*imp*pos` | extra velocity-dependent (Coriolis-like) term | rows rebuilt between `mj_step1` and `mj_step2` (`mujoco_compat.mj_step` / `mj_forward`) |
@@ -40,20 +41,16 @@ versions (ratio 1.000 for all 229 pair observations in those 80 states).
 2. **Box-box edge-edge contacts.** When 2.1 chose an edge-edge separating axis (typically
    a finger touching a block at an angle), its points differed from 4.1's, for example 3
    points instead of 4. These are grasp contacts, so grasp dynamics differ slightly:
-   `qpos` after one env step from a grasp state differs by up to 1e-2. The median is
-   3e-5 to 3e-3 depending on the scenario.
-3. **Cylinders (FetchSlide only).** 2.1's generic convex collider tips the puck over
-   while it settles. In 4.1 it rests flat, so the puck's observed pose differs by up to
-   1.57 rad.
-4. **Solver internals.** `qacc` and `qacc_warmstart` react strongly to the contact
+   `qpos` after one env step from a grasp state differs by up to 6e-3.
+3. **Solver internals.** `qacc` and `qacc_warmstart` react strongly to the contact
    differences above. They are compared with wide tolerances, and positions and outcomes
    are compared tightly.
-5. **Mesh processing.** Mesh-derived geom sizes and bounding boxes differ by up to 3e-8
+4. **Mesh processing.** Mesh-derived geom sizes and bounding boxes differ by up to 3e-8
    (float32 vertex processing). The `user="..."` values in `robot.xml` are dropped by 2.1
    and kept by 4.1 (`nuser_geom`, `nuser_actuator`). They are unused. The raw
    `exclude_signature` changed from 1-based to 0-based body ids, so the tests compare
    decoded pairs.
-6. **Rendering.** RGB differs by 0.12/255 on average. Depth differs by 1.5e-7.
+5. **Rendering.** RGB differs by 0.12/255 on average. Depth differs by 1.5e-7.
    Segmentation differs only at object boundaries, within one pixel (sub-pixel
    rasterisation).
 
@@ -68,21 +65,17 @@ closest the port gets to 2.1. The default, with it off, is described in the next
 | model | compiled model fields | 1e-9 | 1e-9, mesh-derived 3e-8 | met (mesh: documented) |
 | kinematics | poses, Jacobians, mass matrix, bias forces, accessors | 1e-9 | 6e-14 | met |
 | init | state after construction / reset | 1e-6 | qpos 2.1e-4, goal and gripper 2.2e-5, obs 6.2e-5 | missed: residual 1 |
-| step | one `mj_step` from 80 recorded states | 1e-6 | qpos 2.8e-4, qvel 0.14 (contact-free: 1e-8) | missed: residuals 1, 2 |
-| env_step | one `env.step` (20 substeps) | 1e-5 | qpos 1.0e-2, achieved goal 1.2e-3, observation 3.0e-2, block orientation (as matrix) 1.6e-2 | missed: residual 2 |
+| step | one `mj_step` from 80 recorded states | 1e-6 | qpos 1.6e-4, qvel 0.078 (contact-free: 1e-8) | missed: residuals 1, 2 |
+| env_step | one `env.step` (20 substeps) | 1e-5 | qpos 6.1e-3, achieved goal 8.6e-4, observation 3.0e-2, block orientation (as matrix) 1.6e-2 | missed: residual 2 |
 | rollout | open-loop, free space (23–36 steps) | 1e-3 | achieved goal 4.0e-4, qpos 1.0e-3 | met for observations |
 | rollout_contact | open-loop with contacts | 1e-3 | achieved goal 2.1e-4, qpos 3.3e-4, observation 1.2e-2 | met for positions; velocities: residual 2 |
-| task | scripted stacking, 10 cases | same outcome | 9 of 10 same (success step within 5, blocks within 5 mm) | `n4_tower_s0` differs |
+| task | scripted stacking, 10 cases | same outcome | 10 of 10 same (success step within 1, blocks within 0.9 mm) | met |
 | render | images, depth, segmentation | mean ≤ 3/255 | 0.12/255; segmentation edges only | met |
-| api | mujoco-py API semantics | exact | exact; physics values 2.3e-4; FetchSlide puck 1.57 | met for API |
+| api | mujoco-py API semantics | exact | exact; physics values 3.3e-4 | met for API |
 
 Block orientations appear in observations as Euler angles, which jump by up to 2π
 between nearly equal rotations. The env-step and rollout tests compare them as rotation
 matrices and the rest of the observation as is.
-
-`task_n4_tower_s0` is a marginal case. 2.1 completes the tower at step 354 of its 380-step
-budget, and the port runs out of steps. It is a strict expected failure
-(`KNOWN_PORT_DIFFERENCES`), so the suite reports it if it ever starts to match.
 
 ## Default: box-box depth emulation off
 
@@ -100,7 +93,7 @@ measured explanation each):
 | `step_env_stack2` | achieved goal after one env step 2.9e-3 m [2.5e-3] |
 | `rollout_table_press` | after 22 steps: `qpos` 2.9e-3 [1e-3], achieved goal 1.7e-3 m [1e-3], `qvel` 7.2e-3 [6e-3] |
 | `rollout_random` | after 40 steps: `qpos` 6.5e-3 [1e-3], observation 3.8e-2 [2.5e-2], block orientation 2.2e-2 [1e-2] |
-| `task_n3_tower_s2`, `task_n3_multi_s2` | still solved, but at step 260 and 264 instead of 228 and 224 [5 steps] |
+| `task_n3_tower_s2`, `task_n3_multi_s2` | still solved, but at step 260 and 239 instead of 228 and 224 [5 steps] |
 
 The other stacking tasks finish within 5 steps of 2.1, with blocks within 0.4 mm.
 
