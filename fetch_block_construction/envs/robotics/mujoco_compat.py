@@ -94,9 +94,24 @@ _WELD_AUTO_RELPOSE = 11
 # Physics: MuJoCo 2.1's mj_forward and mj_step
 # --------------------------------------------------------------------------------------
 
-# Reproducing 2.1's box-box contact depth costs roughly 0.1 ms per physics step in
-# Python. Set to False to trade that part of the parity for speed.
-EMULATE_MUJOCO21_BOXBOX_DEPTH = True
+def _env_flag(name, default=False):
+    value = os.environ.get(name, "").strip().lower()
+    if not value:
+        return default
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name}={os.environ[name]!r}: expected 1/0, true/false, yes/no or on/off")
+
+
+# MuJoCo 2.1 reported half the depth of face-to-face box contacts, so its blocks sat
+# twice as deep in the table and in each other (see mujoco21_constraints). Reproducing
+# that costs about 0.1 ms per physics step in Python (2-3x slower env steps), so it is
+# off by default and blocks rest at MuJoCo 4.1's correct depth. Turn it on with the
+# environment variable FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1, or by setting this
+# attribute, when results must match mujoco-py 2.1 as closely as possible.
+EMULATE_MUJOCO21_BOXBOX_DEPTH = _env_flag("FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH")
 
 _DSBL_CLAMPCTRL = int(mujoco.mjtDisableBit.mjDSBL_CLAMPCTRL)
 _DSBL_WARMSTART = int(mujoco.mjtDisableBit.mjDSBL_WARMSTART)

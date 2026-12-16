@@ -14,7 +14,7 @@ import traceback
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from fbc_testlib import backend, goldens, harness, registry  # noqa: E402
+from fbc_testlib import backend, goldens, harness, registry, tolerances  # noqa: E402
 
 
 def group_of(key, depth):
@@ -32,7 +32,7 @@ def main():
     parser.add_argument("--depth", type=int, default=2)
     args = parser.parse_args()
     registry.load_all()
-    print(f"backend: {backend.BACKEND}")
+    print(f"backend: {backend.BACKEND}, 2.1 box-box depth emulated: {backend.boxbox_depth_emulated()}")
     print(f"{'probe':<40} {'category':<16} {'status':<6} {'worst key':<44} {'max|diff|':>10}")
     totals = collections.Counter()
     for name, probe in registry.PROBES.items():
@@ -47,7 +47,7 @@ def main():
                 traceback.print_exc()
             continue
         ok = all(r.ok for r in results)
-        totals["pass" if ok else "fail"] += 1
+        totals["pass" if ok else ("expected fail" if tolerances.known_difference(name) else "fail")] += 1
         worst = max(results, key=lambda r: (not r.ok, r.max_abs if r.max_abs != float("inf") else 1e300))
         print(f"{name:<40} {probe.category:<16} {'ok' if ok else 'FAIL':<6} {worst.key[:44]:<44} {worst.max_abs:10.3e}")
         if args.keys:

@@ -67,6 +67,55 @@ KNOWN_PORT_DIFFERENCES = {
                         "contacts (box-box edge-edge points) differ and it runs out of steps",
 }
 
+# Further differences while mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH is off (the
+# default; FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1 turns it on). MuJoCo 2.1 reported half
+# the depth of face-to-face box contacts, so its blocks sank twice as deep into the
+# table and into each other. Without the emulation they rest at MuJoCo 4.1's correct
+# depth, a few tenths of a millimetre higher, and contacts push back harder. The
+# numbers are the measured deviations (tolerances in brackets).
+_HALF_DEPTH = "2.1's half-depth box contacts are not emulated: "
+BOXBOX_DEPTH_DIFFERENCES = {
+    "init_n1": _HALF_DEPTH + "the block rests 0.19 mm higher, so height_offset, the sampled "
+               "goals and the reset observation differ by 1.9e-4 m [1.5e-4]",
+    "init_n2": _HALF_DEPTH + "the blocks rest 0.26 mm higher, so height_offset, the sampled "
+               "goals and the reset observation differ by 2.6e-4 m [1.5e-4]",
+    "init_n3": _HALF_DEPTH + "the blocks rest 0.33 mm higher, so height_offset, goals and the "
+               "reset observation differ by 3.3e-4 m [1.5e-4] and the settled qpos by 9.2e-4 [5e-4]",
+    "init_n5": _HALF_DEPTH + "the blocks rest 0.44 mm higher, so height_offset, goals and the "
+               "reset observation differ by 4.4e-4 m [1.5e-4] and the settled qpos by 2.1e-3 [5e-4]",
+    "step_raw_stack2": _HALF_DEPTH + "in states from a scripted 2-block stack the contact depths "
+                       "differ (min_dist by 1.5e-2 [1e-6]), so one physics step changes qacc by "
+                       "334 [200] and qvel by 0.65 [0.3]",
+    "step_raw_stack3": _HALF_DEPTH + "in states from a scripted 3-block stack the contact depths "
+                       "differ (min_dist by 1.1e-3 [1e-6]), so one physics step changes qacc by "
+                       "214 [200] and qvel by 0.42 [0.3]",
+    "step_raw_random3": _HALF_DEPTH + "blocks resting on the table report their full contact depth "
+                        "(min_dist differs by 3.1e-4 [1e-6]); qpos and qvel still match",
+    "step_env_stack2": _HALF_DEPTH + "one env step from 2-block stacking states moves the blocks "
+                       "differently: achieved goal differs by 2.9e-3 m [2.5e-3]",
+    "rollout_table_press": _HALF_DEPTH + "pressing the gripper on a block on the table for 22 "
+                           "steps: qpos differs by 2.9e-3 [1e-3], achieved goal by 1.7e-3 m and "
+                           "the mocap target by 1.3e-3 m [1e-3], qvel by 7.2e-3 [6e-3]",
+    "rollout_random": _HALF_DEPTH + "40 random actions with contacts: qpos differs by 6.5e-3 "
+                      "[1e-3], the observation by 3.8e-2 [2.5e-2] and block orientations (as "
+                      "matrices) by 2.2e-2 [1e-2]",
+    "task_n3_tower_s2": _HALF_DEPTH + "the scripted controller still builds the tower, but at "
+                        "step 260 instead of 228 [5 steps], so rewards agree on 83% of steps [95%]",
+    "task_n3_multi_s2": _HALF_DEPTH + "the scripted controller still completes the task, but at "
+                        "step 264 instead of 224 [5 steps], so rewards agree on 80% of steps [95%]",
+}
+
+
+def known_difference(name):
+    """Why probe ``name`` is expected to differ from 2.1 in this run, or None."""
+    if backend.IS_REFERENCE:
+        return None
+    if name in KNOWN_PORT_DIFFERENCES:
+        return KNOWN_PORT_DIFFERENCES[name]
+    if not backend.boxbox_depth_emulated():
+        return BOXBOX_DEPTH_DIFFERENCES.get(name)
+    return None
+
 
 def policy(category):
     if backend.IS_REFERENCE:

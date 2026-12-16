@@ -17,7 +17,7 @@ Run `python tests/parity_report.py --keys` under either interpreter for the live
 | Weld `eq_data` = relpos(3), relquat(4) | anchor(3), relpos(3), relquat(4), torquescale, flags | `mujoco_compat.set_weld_relpose` writes the new layout |
 | Weld rows regularised with the body's translational `invweight0` in all 6 directions | rotational rows use the rotational weight (about 16x softer here) | `mujoco21_constraints.restore_weld_rows` rebuilds the rotational rows |
 | Weld reference acceleration `-B*vel - K*imp*pos` | extra velocity-dependent (Coriolis-like) term | rows rebuilt between `mj_step1` and `mj_step2` (`mujoco_compat.mj_step` / `mj_forward`) |
-| Box-box face contacts report **half** their depth (a 2.1 bug, fixed in 3.4.0) | full depth | `mujoco21_constraints.restore_boxbox_depth` re-runs 2.1's separating-axis choice and rebuilds those rows |
+| Box-box face contacts report **half** their depth (a 2.1 bug, fixed in 3.4.0) | full depth | only with `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` (off by default, see below): `mujoco21_constraints.restore_boxbox_depth` re-runs 2.1's separating-axis choice and rebuilds those rows |
 | The solver read `efc_R` / `efc_D` directly | it works on per-island copies of `efc_R` / `efc_D`, gathered before the rows can be patched | the patched rows are gathered again |
 | `mj_forward` sets `qacc_warmstart = qacc` | does not | `mujoco_compat.mj_forward` copies it |
 | `ctrl` clamped in place to `ctrlrange`, `mocap_quat` normalised in place | both done on internal copies | `mujoco_compat.mj_step` / `mj_forward` update the arrays first |
@@ -59,6 +59,9 @@ versions (ratio 1.000 for all 229 pair observations in those 80 states).
 
 ## Measured parity (worst case over all probes)
 
+Measured with the box-box depth emulation on (`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`), the
+closest the port gets to 2.1. The default, with it off, is described in the next section.
+
 | Category | What | Target | Measured on 4.1 | Status |
 |---|---|---|---|---|
 | pure | registration, XML text, rewards, goal sampling, rotations | exact | exact | met |
@@ -81,14 +84,32 @@ matrices and the rest of the observation as is.
 budget, and the port runs out of steps. It is a strict expected failure
 (`KNOWN_PORT_DIFFERENCES`), so the suite reports it if it ever starts to match.
 
+## Default: box-box depth emulation off
+
+Without the emulation, blocks rest at MuJoCo 4.1's correct contact depth instead of
+2.1's doubled one, a few tenths of a millimetre higher. Everything else above still
+applies. 12 more probes then differ beyond their tolerances. They are expected failures
+in that mode (`BOXBOX_DEPTH_DIFFERENCES` in `tests/fbc_testlib/tolerances.py`, one
+measured explanation each):
+
+| Probe | Differs from 2.1 by [tolerance] |
+|---|---|
+| `init_n1`, `init_n2`, `init_n3`, `init_n5` | `height_offset`, sampled goals and reset observation: 1.9e-4, 2.6e-4, 3.3e-4, 4.4e-4 m [1.5e-4]; settled `qpos` (3 and 5 blocks): 9.2e-4, 2.1e-3 [5e-4] |
+| `step_raw_stack2`, `step_raw_stack3` | contact depth 1.5e-2, 1.1e-3 [1e-6]; after one physics step `qacc` 334, 214 [200] and `qvel` 0.65, 0.42 [0.3] |
+| `step_raw_random3` | contact depth 3.1e-4 [1e-6]; `qpos` and `qvel` still within tolerance |
+| `step_env_stack2` | achieved goal after one env step 2.9e-3 m [2.5e-3] |
+| `rollout_table_press` | after 22 steps: `qpos` 2.9e-3 [1e-3], achieved goal 1.7e-3 m [1e-3], `qvel` 7.2e-3 [6e-3] |
+| `rollout_random` | after 40 steps: `qpos` 6.5e-3 [1e-3], observation 3.8e-2 [2.5e-2], block orientation 2.2e-2 [1e-2] |
+| `task_n3_tower_s2`, `task_n3_multi_s2` | still solved, but at step 260 and 264 instead of 228 and 224 [5 steps] |
+
+The other stacking tasks finish within 5 steps of 2.1, with blocks within 0.4 mm.
+
 ## Speed
 
 Per `env.step` (20 physics steps), 1/3/5 blocks:
 
 - mujoco-py 2.1: 1.1 / 1.6 / 2.1 ms.
-- Port: 4.7 / 5.9 / 7.1 ms.
-- Port with `mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH = False`: 2.1 / 2.3 / 2.4 ms.
+- Port (default, box-box emulation off): 2.1 / 2.3 / 2.4 ms.
+- Port with `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`: 4.7 / 5.9 / 7.1 ms.
 
 The box-box emulation runs in Python on every physics step, which is where the time goes.
-Turning it off keeps everything else and costs the box-box part of the parity: blocks
-then rest at the geometrically correct depth instead of 2.1's.

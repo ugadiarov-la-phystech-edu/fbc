@@ -23,14 +23,24 @@ uses EGL by default (set `MUJOCO_GL` to choose another backend). The unused
 mujoco-py, are not ported.
 
 How close the port is to mujoco-py 2.1, and what still differs, is measured by the test
-suite and summarised in [tests/PARITY.md](tests/PARITY.md). For faster simulation at a
-small cost in parity, set
-`fetch_block_construction.envs.robotics.mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH = False`.
+suite and summarised in [tests/PARITY.md](tests/PARITY.md).
+
+MuJoCo 2.1 reported half the depth of face-to-face box contacts (a bug fixed in 3.4.0),
+so its blocks sat twice as deep in the table and in each other. By default the port
+does not reproduce this: blocks rest at the correct depth, a few tenths of a millimetre
+higher than in 2.1, and env steps are 2-3x faster. Set
+`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` in the environment (or
+`fetch_block_construction.envs.robotics.mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH = True`)
+when results must match mujoco-py 2.1 as closely as possible, for example to evaluate
+policies trained with it.
 
 ## Tests
 `pip install -e .[test]`, then `python -m pytest`. The goldens in `tests/golden/` were
 recorded with mujoco-py 2.1 (`tests/record_goldens.py`, run under the original code);
-`python tests/parity_report.py --keys` prints the measured differences.
+`python tests/parity_report.py --keys` prints the measured differences. Tests that
+differ from 2.1 for a known reason are reported as expected failures, with the reason;
+which ones depends on `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH` (see
+`tests/fbc_testlib/tolerances.py`).
 
 ## Docker Build
 Building the Docker image is optional, but makes it much easier to continuously deploy to EC2, GCP, etc. The Docker image is designed to support `rlkit-relational`. The example scripts there will ask you to input the name of your Docker image.

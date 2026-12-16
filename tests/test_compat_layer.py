@@ -48,7 +48,8 @@ def test_split_step_equals_mj_step_when_nothing_is_patched():
     assert np.array_equal(a.qpos, b.qpos) and np.array_equal(a.qvel, b.qvel)
 
 
-def test_resting_box_reports_half_depth_like_mujoco21():
+def test_resting_box_reports_half_depth_like_mujoco21(monkeypatch):
+    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", True)
     model, data = _settled(BOX_ON_TABLE)
     compat.mj_forward(model, data)
     lowest = data.geom_xpos[1][2] - 0.025 - 0.4   # face-to-face: penetration of the block
@@ -57,6 +58,7 @@ def test_resting_box_reports_half_depth_like_mujoco21():
 
 
 def test_boxbox_emulation_switch(monkeypatch):
+    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", True)
     on = _settled(BOX_ON_TABLE)[1].qpos[2]
     monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", False)
     off = _settled(BOX_ON_TABLE)[1].qpos[2]
