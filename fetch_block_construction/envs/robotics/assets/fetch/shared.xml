@@ -5,13 +5,6 @@
         <quality shadowsize="1024"></quality>
     </visual>
 
-    <!-- MuJoCo 2.1 collided convex pairs without a dedicated collider (meshes, cylinder-box)
-         with libccd, one point per pair. Later versions default to a native collider and
-         add points around the first one. -->
-    <option>
-        <flag nativeccd="disable" multiccd="disable"></flag>
-    </option>
-
     <asset>
         <texture type="skybox" builtin="gradient" rgb1="0.44 0.85 0.56" rgb2="0.46 0.87 0.58" width="32" height="32"></texture>
         <texture name="texture_block" file="block.png" gridsize="3 4" gridlayout=".U..LFRB.D.."></texture>

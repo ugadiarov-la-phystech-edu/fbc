@@ -71,12 +71,7 @@ STATE_FIELDS = ("qpos", "qvel", "act", "ctrl", "mocap_pos", "mocap_quat",
 
 # The physics mode simulations are built with: "reference" under mujoco-py 2.1, else the
 # compat layer's process default ("native", "standard" or "exact"; FBC_PHYSICS sets it).
-if IS_REFERENCE:
-    PHYSICS = "reference"
-elif hasattr(compat, "PHYSICS"):
-    PHYSICS = compat.PHYSICS
-else:   # until the compat layer has physics modes: its box-box switch
-    PHYSICS = "exact" if compat.EMULATE_MUJOCO21_BOXBOX_DEPTH else "standard"
+PHYSICS = "reference" if IS_REFERENCE else compat.PHYSICS
 
 
 def raw(sim):
@@ -126,18 +121,21 @@ def set_full_state(sim, state):
 
 
 # One physics step / forward pass on the raw handles, bypassing MjSim (no warning
-# check). On the port these are the compat layer's MuJoCo 2.1 mj_step/mj_forward.
-_physics = _fn if IS_REFERENCE else compat
-
-
+# check). On the port these are the compat layer's, in the simulation's physics mode.
 def forward_raw(sim):
-    _physics.mj_forward(*raw(sim))
+    if IS_REFERENCE:
+        _fn.mj_forward(*raw(sim))
+    else:
+        compat.mj_forward(*raw(sim), physics=sim.physics)
 
 
 def step_raw(sim, n=1):
     m, d = raw(sim)
     for _ in range(n):
-        _physics.mj_step(m, d)
+        if IS_REFERENCE:
+            _fn.mj_step(m, d)
+        else:
+            compat.mj_step(m, d, physics=sim.physics)
 
 
 def inject_state(sim, state):

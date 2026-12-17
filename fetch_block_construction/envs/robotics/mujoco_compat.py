@@ -7,9 +7,9 @@ the subset of its API they (and code built on them) use, with mujoco-py's semant
 * ``sim.model`` and ``sim.data`` with name lookups (``*_name2id``, ``*_names``) and
   accessors (``get_site_xpos``, ``get_joint_qpos``, ...) returning views where
   mujoco-py returns views
-* ``sim.step()`` / ``sim.forward()`` behaving like MuJoCo 2.1 (see ``mj_step`` and
-  ``mj_forward`` below), with MuJoCo warnings raised as :class:`MujocoException`
-  after the substeps
+* ``sim.step()`` / ``sim.forward()`` in one of three physics modes (``PHYSICS`` below):
+  plain MuJoCo 4.1, or MuJoCo 2.1's behaviour restored to two levels of detail, with
+  MuJoCo warnings raised as :class:`MujocoException` after the substeps
 * ``sim.get_state()`` / ``sim.set_state()`` with :class:`MjSimState`
 * offscreen ``sim.render(width, height, camera_name=..., depth=..., segmentation=...)``
   returning the same bottom-up image layout as mujoco-py
@@ -20,6 +20,7 @@ The raw ``mujoco.MjModel`` / ``mujoco.MjData`` are available as ``sim.mj_model``
 ``sim.mj_data``.
 """
 import copy
+import functools
 import math
 import os
 import sys
@@ -44,7 +45,7 @@ from fetch_block_construction.envs.robotics import mujoco21_constraints  # noqa:
 __all__ = [
     "MujocoException", "const", "load_model_from_path", "load_model_from_xml", "MjSim",
     "MjSimState", "PyMjModel", "PyMjData", "MjRenderContextOffscreen", "MjViewer",
-    "TextureModder", "set_weld_relpose", "mj_forward", "mj_step",
+    "TextureModder", "set_weld_relpose", "mj_forward", "mj_step", "PHYSICS", "PHYSICS_MODES",
 ]
 
 
@@ -94,29 +95,95 @@ _WELD_AUTO_RELPOSE = 11
 
 
 # --------------------------------------------------------------------------------------
-# Physics: MuJoCo 2.1's mj_forward and mj_step
+# Physics modes: plain MuJoCo 4.1, or MuJoCo 2.1's mj_forward and mj_step
 # --------------------------------------------------------------------------------------
 
-def _env_flag(name):
+# The environments were written for mujoco-py on MuJoCo 2.1, which simulated them a little
+# differently. Each simulation runs in one of three physics modes:
+#
+# * "native": plain MuJoCo 4.1. The fastest, and the default.
+# * "standard": MuJoCo 2.1's weld rows, contact margins, in-place input updates
+#   (mujoco21_constraints, _update_inputs) and convex collider (libccd, one contact per
+#   pair), restored in Python on every physics step. Box-box contacts are MuJoCo 4.1's.
+# * "exact": "standard" plus MuJoCo 2.1's box-box collider (mujoco21_boxbox): half the
+#   depth for face-to-face contacts, so blocks rest twice as deep, and other contact
+#   points where faces coincide or edges cross. The closest to mujoco-py 2.1, and several
+#   times slower. Use it when results must match mujoco-py 2.1, for example to evaluate
+#   policies trained there.
+#
+# The environment variable FBC_PHYSICS sets the process default, PHYSICS, which each
+# simulation takes when it is built (``MjSim(..., physics=...)`` overrides it).
+# FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1, the switch this replaces, still selects "exact".
+# Setting PHYSICS in code affects only this process: workers that import the module
+# afresh (spawn / forkserver, e.g. gym's AsyncVectorEnv on macOS) read the variable again.
+PHYSICS_MODES = ("native", "standard", "exact")
+_OLD_SWITCH = "FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH"
+
+
+def _env_flag(name, environ):
     """A boolean environment variable; unset or empty means False."""
-    value = os.environ.get(name, "").strip().lower()
+    value = environ.get(name, "").strip().lower()
     if value in ("1", "true", "yes", "on"):
         return True
     if value in ("", "0", "false", "no", "off"):
         return False
-    raise ValueError(f"{name}={os.environ[name]!r}: expected 1/0, true/false, yes/no or on/off")
+    raise ValueError(f"{name}={environ[name]!r}: expected 1/0, true/false, yes/no or on/off")
 
 
-# MuJoCo 2.1's box-box collider reported half the depth of face-to-face contacts, so its
-# blocks sat twice as deep in the table and in each other, and it made other contact
-# points where faces coincide or edges cross (see mujoco21_boxbox). Reproducing its
-# contacts runs that collider in Python on every physics step (several times slower env
-# steps), so it is off by default and blocks rest at MuJoCo 4.1's correct depth. Turn it
-# on with the environment variable FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1 when results must
-# match mujoco-py 2.1 as closely as possible. Setting this attribute instead affects only the
-# current process: workers that import the module afresh (spawn / forkserver, e.g.
-# gym's AsyncVectorEnv on macOS) read the environment variable again.
-EMULATE_MUJOCO21_BOXBOX_DEPTH = _env_flag("FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH")
+def _default_physics(environ):
+    """The physics mode the environment ``environ`` selects."""
+    value = environ.get("FBC_PHYSICS", "").strip().lower()
+    if value:
+        if value not in PHYSICS_MODES:
+            raise ValueError(f"FBC_PHYSICS={environ['FBC_PHYSICS']!r}: expected one of "
+                             f"{', '.join(PHYSICS_MODES)}")
+        if environ.get(_OLD_SWITCH, "").strip():
+            warnings.warn(f"{_OLD_SWITCH} is ignored: FBC_PHYSICS={value} is set", FutureWarning)
+        return value
+    if _env_flag(_OLD_SWITCH, environ):
+        warnings.warn(f"{_OLD_SWITCH}=1 is deprecated: set FBC_PHYSICS=exact instead", FutureWarning)
+        return "exact"
+    return "native"
+
+
+PHYSICS = _default_physics(os.environ)
+
+
+def _physics(physics):
+    """``physics``, or the process default for None."""
+    if physics is None:
+        return PHYSICS
+    if physics not in PHYSICS_MODES:
+        raise ValueError(f"physics={physics!r}: expected one of {', '.join(PHYSICS_MODES)}")
+    return physics
+
+
+# MuJoCo 2.1 collided convex pairs without a dedicated collider (meshes, cylinder-box)
+# with libccd, one point per pair. 4.1 has a native collider that adds points around the
+# first one, unless the model disables both. Those flags live in the model, so a model
+# serves one collider: the first simulation (or mj_step / mj_forward call) decides.
+_MUJOCO21_COLLIDER = int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD) | int(mujoco.mjtDisableBit.mjDSBL_MULTICCD)
+_COLLIDERS = {"native": "native", "standard": "mujoco21", "exact": "mujoco21"}
+_collider_of = weakref.WeakKeyDictionary()   # MjModel -> "native" or "mujoco21"
+_collider_lock = threading.Lock()
+
+
+def _claim(model, physics):
+    """Set ``model`` up for ``physics``: MuJoCo 2.1's convex collider for standard and
+    exact, the model's own for native. Refuses a model already set up for the other."""
+    collider = _COLLIDERS[physics]
+    with _collider_lock:
+        held = _collider_of.get(model)
+        if held is None:
+            _collider_of[model] = collider
+            if collider == "mujoco21":
+                model.opt.disableflags |= _MUJOCO21_COLLIDER
+        elif held != collider:
+            raise ValueError(
+                f"this model is set up for {'native' if held == 'native' else 'standard or exact'} "
+                f"physics, which collides convex pairs differently: load the model again for "
+                f"{physics} physics")
+
 
 _DSBL_CLAMPCTRL = int(mujoco.mjtDisableBit.mjDSBL_CLAMPCTRL)
 _DSBL_WARMSTART = int(mujoco.mjtDisableBit.mjDSBL_WARMSTART)
@@ -150,22 +217,22 @@ def _update_inputs(model, data):
             quat[:] = (w * inv, x * inv, y * inv, z * inv)
 
 
-def mj_forward(model, data):
+def _forward21(model, data, boxbox):
     """MuJoCo 2.1's mj_forward on MuJoCo 4.1.
 
     Inputs are updated in place, weld rows and contacts (margins, and box-box points if
-    emulated) are restored as 2.1 made them (``mujoco21_constraints``), and the warm start
-    is set to the result.
+    ``boxbox``) are restored as 2.1 made them (``mujoco21_constraints``), and the warm
+    start is set to the result.
     """
     _update_inputs(model, data)
     mujoco.mj_forward(model, data)
-    if mujoco21_constraints.restore(model, data, EMULATE_MUJOCO21_BOXBOX_DEPTH):
+    if mujoco21_constraints.restore(model, data, boxbox):
         mujoco.mj_forwardSkip(model, data, mujoco.mjtStage.mjSTAGE_VEL, 0)
     if not model.opt.disableflags & _DSBL_WARMSTART:
         data.qacc_warmstart[:] = data.qacc
 
 
-def mj_step(model, data):
+def _step21(model, data, boxbox):
     """MuJoCo 2.1's mj_step on MuJoCo 4.1.
 
     Contacts and constraint rows are made in mj_step1 and solved in mj_step2, so they are
@@ -174,12 +241,36 @@ def mj_step(model, data):
     _update_inputs(model, data)
     if model.opt.integrator == _RK4:
         warnings.warn("RK4: MuJoCo 2.1's weld rows and contacts are not restored",
-                      stacklevel=2)
+                      stacklevel=3)
         mujoco.mj_step(model, data)
         return
     mujoco.mj_step1(model, data)
-    mujoco21_constraints.restore(model, data, EMULATE_MUJOCO21_BOXBOX_DEPTH)
+    mujoco21_constraints.restore(model, data, boxbox)
     mujoco.mj_step2(model, data)
+
+
+# (step, forward) per physics mode, called with (model, data).
+_PHYSICS_FUNCTIONS = {
+    "native": (mujoco.mj_step, mujoco.mj_forward),
+    "standard": (functools.partial(_step21, boxbox=False), functools.partial(_forward21, boxbox=False)),
+    "exact": (functools.partial(_step21, boxbox=True), functools.partial(_forward21, boxbox=True)),
+}
+
+
+def mj_forward(model, data, physics=None):
+    """mj_forward on the raw ``model`` and ``data`` in physics mode ``physics`` (default
+    ``PHYSICS``): plain MuJoCo for "native", MuJoCo 2.1's for "standard" and "exact"."""
+    physics = _physics(physics)
+    _claim(model, physics)
+    _PHYSICS_FUNCTIONS[physics][1](model, data)
+
+
+def mj_step(model, data, physics=None):
+    """mj_step on the raw ``model`` and ``data`` in physics mode ``physics`` (default
+    ``PHYSICS``): plain MuJoCo for "native", MuJoCo 2.1's for "standard" and "exact"."""
+    physics = _physics(physics)
+    _claim(model, physics)
+    _PHYSICS_FUNCTIONS[physics][0](model, data)
 
 
 # --------------------------------------------------------------------------------------
@@ -595,12 +686,22 @@ class _WarningWatch:
 
 
 class MjSim:
-    """mujoco_py.MjSim on top of the official bindings."""
+    """mujoco_py.MjSim on top of the official bindings.
+
+    ``physics`` is the physics mode of ``step`` and ``forward``: "native", "standard" or
+    "exact" (see ``PHYSICS``); None takes the process default. It is fixed once built.
+    """
 
     def __init__(self, model, data=None, nsubsteps=1, udd_callback=None, substep_callback=None,
-                 userdata_names=None, render_callback=None):
+                 userdata_names=None, render_callback=None, physics=None):
+        physics = _physics(physics)
+        if userdata_names is not None:
+            raise NotImplementedError("userdata_names is not supported by the mujoco compat layer")
         if isinstance(model, mujoco.MjModel):
             model = PyMjModel(model)
+        _claim(model._model, physics)
+        self._physics = physics
+        self._step_once, self._forward = _PHYSICS_FUNCTIONS[physics]
         self.model = model
         if data is None:
             data = mujoco.MjData(model._model)
@@ -612,10 +713,13 @@ class MjSim:
         self.extras = {}
         self.render_callback = render_callback
         self.substep_callback = substep_callback
-        if userdata_names is not None:
-            raise NotImplementedError("userdata_names is not supported by the mujoco compat layer")
         self.udd_state = None
         self.udd_callback = udd_callback
+
+    @property
+    def physics(self):
+        """The physics mode: "native", "standard" or "exact"."""
+        return self._physics
 
     @property
     def mj_model(self):
@@ -666,7 +770,7 @@ class MjSim:
 
     def forward(self):
         watch = _WarningWatch(self.mj_data)
-        mj_forward(self.mj_model, self.mj_data)
+        self._forward(self.mj_model, self.mj_data)
         watch.raise_if_warned()
 
     def set_constants(self):
@@ -679,10 +783,11 @@ class MjSim:
         if with_udd:
             self.step_udd()
         watch = _WarningWatch(self.mj_data)
+        model, data, step_once = self.mj_model, self.mj_data, self._step_once
         for _ in range(self.nsubsteps):
             if self.substep_callback is not None:
                 self.substep_callback(self)
-            mj_step(self.mj_model, self.mj_data)
+            step_once(model, data)
             watch.poll()
         watch.raise_if_warned()
 
