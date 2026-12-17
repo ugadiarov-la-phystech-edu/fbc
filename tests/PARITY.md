@@ -8,18 +8,34 @@ and the overrides there are the residuals measured below (about 2x, rounded up).
 
 Run `python tests/parity_report.py --keys` under either interpreter for the live numbers.
 
-## What the port does to behave like 2.1
+## Physics modes
+
+Each simulation runs in one of three physics modes. The environment variable
+`FBC_PHYSICS` sets the default, and `MjSim(model, physics=...)` sets it per simulation:
+
+| Mode | What it restores of MuJoCo 2.1 | env.step, 1/3/5 blocks |
+|---|---|---|
+| `native` (default) | nothing: plain MuJoCo 4.1 | 1.5 / 1.8 / 2.0 ms |
+| `standard` | everything in the table below except the box-box collider | 3.0 / 3.2 / 3.5 ms |
+| `exact` | everything in the table below | 5.4 / 7.7 / 9.9 ms |
+
+mujoco-py 2.1 takes 1.1 / 1.5 / 2.1 ms. `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`, the
+switch these modes replace, still selects `exact` (with a deprecation warning). The test
+suite runs in the mode `FBC_PHYSICS` selects. Each mode has its own expected failures,
+listed in the sections below, and `exact` has none.
+
+## What `standard` and `exact` do to behave like 2.1
 
 | 2.1 behaviour | Later MuJoCo | Port |
 |---|---|---|
 | A joint with `range` is unlimited unless `limited="true"` | `autolimits`: a range makes it limited | `limited="false"` in the `robot0:fetch` joint default (`shared.xml`) |
 | Headlight on, shadow map 1024 | headlight `auto`, shadow map 4096 | set explicitly in `shared.xml` |
-| Convex pairs without a dedicated collider (meshes, cylinder-box) go through libccd, one contact per pair | native convex collider, with extra contacts around the first (`multiccd`) | `<flag nativeccd="disable" multiccd="disable">` in `shared.xml` |
+| Convex pairs without a dedicated collider (meshes, cylinder-box) go through libccd, one contact per pair | native convex collider, with extra contacts around the first (`multiccd`) | `MjSim` sets `mjDSBL_NATIVECCD` and `mjDSBL_MULTICCD` on its model. The flags live in the model, so a model serves either `native` or the 2.1 modes: giving it to the other raises "load the model again" |
 | Weld `eq_data` = relpos(3), relquat(4) | anchor(3), relpos(3), relquat(4), torquescale, flags | `mujoco_compat.set_weld_relpose` writes the new layout |
 | Weld rows regularised with the body's translational `invweight0` in all 6 directions | rotational rows use the rotational weight (about 16x softer here) | `mujoco21_constraints.restore_weld_rows` rebuilds the rotational rows |
 | Weld reference acceleration `-B*vel - K*imp*pos` | extra velocity-dependent (Coriolis-like) term | rows rebuilt between `mj_step1` and `mj_step2` (`mujoco_compat.mj_step` / `mj_forward`) |
 | A contact's margin is the larger of the two geoms' margins (gap likewise); the collider gets the margin alone | the sum, and the collider gets margins plus gaps | `mujoco21_constraints.restore_contacts` collides such pairs again with 2.1's margin. The robot's links have margin 1e-3: their self-contacts started at 2 mm instead of 1 mm, and since libccd grows both shapes by half the margin, contact points moved by up to 0.15 mm |
-| Box-box contacts from 2.1's `mjc_BoxBox`: face contacts at **half** their depth (fixed in 3.4.0), repeated corners when faces coincide, an extra point at the larger box's far corner in some poses, other edge-edge points | full depth, other point sets | only with `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` (off by default, see below): `mujoco21_boxbox` is a transcription of 2.1's collider (the 2.2.0 source, identical), and `restore_contacts` replaces 4.1's box-box contacts with its output and rebuilds the constraint rows |
+| Box-box contacts from 2.1's `mjc_BoxBox`: face contacts at **half** their depth (fixed in 3.4.0), repeated corners when faces coincide, an extra point at the larger box's far corner in some poses, other edge-edge points | full depth, other point sets | only in `exact`: `mujoco21_boxbox` is a transcription of 2.1's collider (the 2.2.0 source, identical), and `restore_contacts` replaces 4.1's box-box contacts with its output and rebuilds the constraint rows |
 | The solver read `efc_R` / `efc_D` directly | it works on per-island copies of `efc_R` / `efc_D`, gathered before the rows can be patched | the patched rows are gathered again |
 | `mj_forward` sets `qacc_warmstart = qacc` | does not | `mujoco_compat.mj_forward` copies it |
 | `ctrl` clamped in place to `ctrlrange`, `mocap_quat` normalised in place | both done on internal copies | `mujoco_compat.mj_step` / `mj_forward` update the arrays first |
@@ -56,8 +72,8 @@ against 2.1 to 1e-12.
 
 ## Measured parity (worst case over all probes)
 
-Measured with the box-box emulation on (`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`), the
-closest the port gets to 2.1. The default, with it off, is described in the next section.
+Measured in `exact` physics (`FBC_PHYSICS=exact`), the closest the port gets to 2.1.
+`standard` and the default, `native`, are described in the next sections.
 
 | Category | What | Target | Measured on 4.1 | Status |
 |---|---|---|---|---|
@@ -74,21 +90,20 @@ closest the port gets to 2.1. The default, with it off, is described in the next
 | render | images, depth, segmentation | mean ≤ 3/255 | 0.12/255; segmentation edges only | met |
 | api | mujoco-py API semantics | exact | exact; physics values 3.3e-4 | met for API |
 
-The `step`, `env_step` and `rollout_contact` tolerances also cover the default mode below,
+The `step`, `env_step` and `rollout_contact` tolerances also cover `standard` physics,
 so they are wider than these numbers.
 
 Block orientations appear in observations as Euler angles, which jump by up to 2π
 between nearly equal rotations. The env-step and rollout tests compare them as rotation
 matrices and the rest of the observation as is.
 
-## Default: box-box emulation off
+## `standard` physics
 
-Without the emulation, box-box contacts come from MuJoCo 4.1's own collider, so blocks
-rest at the correct contact depth instead of 2.1's doubled one, a few tenths of a
-millimetre higher. Contact margins are still restored. Everything else above still
-applies. 13 more probes then differ beyond their tolerances. They are expected failures
-in that mode (`BOXBOX_DEPTH_DIFFERENCES` in `tests/fbc_testlib/tolerances.py`, one
-measured explanation each):
+Box-box contacts come from MuJoCo 4.1's own collider, so blocks rest at the correct
+contact depth instead of 2.1's doubled one, a few tenths of a millimetre higher.
+Everything else above still applies. 13 more probes then differ beyond their
+tolerances. They are expected failures in that mode (`MODE_DIFFERENCES["standard"]` in
+`tests/fbc_testlib/tolerances.py`, one measured explanation each):
 
 | Probe | Differs from 2.1 by [tolerance] |
 |---|---|
@@ -103,25 +118,53 @@ measured explanation each):
 
 The other stacking tasks finish within 5 steps of 2.1, with blocks within 0.4 mm.
 
-The same 13 probes are also pinned to the port's own output with the emulation off
-(`tests/golden/port_boxbox_off`, recorded with `record_goldens.py --pin-boxbox-off`;
-`test_boxbox_off_pinned.py`, tolerance 1e-6). They pass in the default mode, where the
-output matches bit for bit, so any change to that behaviour is caught. With
-`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` they fail by design (differences of 1.7e-2 and more).
+## `native` physics (the default)
+
+Plain MuJoCo 4.1: none of the table above is restored, apart from the scene settings in
+`shared.xml` (joint limits, headlight, shadow map) and the weld layout written by
+`set_weld_relpose`, which are not physics emulation. 27 probes differ beyond their
+tolerances (`MODE_DIFFERENCES["native"]`):
+
+| Probe | Differs from 2.1 by [tolerance] |
+|---|---|
+| `init_n1`, `init_n2`, `init_n3`, `init_n5` | arm joints settle 9.9e-4 apart [5e-4] under 4.1's weld; blocks rest higher, so goals and observation by 1.9e-4 to 4.4e-4 m [1.5e-4] |
+| `collision_boxbox` | contact sets: counts by up to 5 (4.1's collider and summed margins) |
+| `step_raw_stack2`, `step_raw_stack3`, `step_raw_random3` | contact depth 1.5e-2, 1.1e-3, 3.1e-4 [1e-6]; after one physics step `qacc` 396, 286, 23 [4], `qvel` 0.67, 0.49, 4.5e-2 [6e-3], `qpos` 1.3e-3, 9.8e-4, 9.0e-5 [1.5e-5] |
+| `step_env_stack2`, `step_env_stack3`, `step_env_random3` | after one env step `qpos` 4.4e-2, 3.6e-2, 3.6e-2 [2e-2]; achieved goal 6.3e-3, 4.2e-3 m [2.5e-3] |
+| `rollout_zero`, `rollout_axes`, `rollout_gripper`, `rollout_out_of_range` | the gripper follows its mocap target differently under 4.1's weld: it ends 1.1e-3, 1.5e-2, –, 7.9e-3 m from 2.1's [1e-3] (`qpos` 4.2e-3, 6.4e-2, 3.7e-3, 1.2e-2 [2e-3]) |
+| `rollout_table_press`, `rollout_random` | `qpos` 3.1e-2, 9.4e-2 [1e-3]; observation (random) 8.0e-2 [2.5e-2] |
+| `task_n2_tower_s0`, `task_n3_tower_s2`, `task_n4_tower_s0` | still solved, but at step 150, 235 and 361 instead of 135, 228 and 354 [5 steps] |
+| `api_sim_state`, `api_other_envs` | stepping on from a restored state: `qpos` 1.3e-2, `qvel` 0.19 [5e-4]; FetchSlide's gripper starts 1.4e-2 m further along x [7e-3] |
+| `api_reset_carries_over`, `api_forward_step_side_effects` | `ctrl` and `mocap_quat` read back as written (2.1 clipped and normalised them in place), `forward()` leaves `qacc_warmstart` alone |
+| `render_env_n3_reset`, `render_env_n2_moved`, `render_sim_n3` | images match; the state alongside differs as above, depth by 2.6e-2 [1e-3] |
+
+The env writes the gripper's target quaternion as (1, 0, 1, 0), so every recorded
+`mocap_quat` reads back unnormalised in `native` (MuJoCo normalises it internally; the
+motion is the same). All 10 scripted stacking tasks still succeed.
+
+## Pinned output
+
+The probes that differ from 2.1 in `standard` and in `native` are also pinned to the
+port's own output in that mode (`tests/golden/port_standard`, `tests/golden/port_native`,
+recorded with `FBC_PHYSICS=<mode> python tests/record_goldens.py --pin`;
+`test_pinned.py`, tolerance 1e-6, images ±2 levels as GPU rasterisation varies from run
+to run). The suite compares only the pins of the mode it runs in, so any change to that
+mode's behaviour is caught.
 
 The pins hold for the machine and MuJoCo build that recorded them (apollinaris,
 `mujoco` 4.1.0). Long contact runs such as the stacking tasks amplify last-bit
 floating-point differences, so another CPU or MuJoCo build may fail them although
-nothing in this package changed. After confirming that, re-record them there with
-`python tests/record_goldens.py --pin-boxbox-off`.
+nothing in this package changed. After confirming that, re-record them there.
 
 ## Speed
 
-Per `env.step` (20 physics steps), 1/3/5 blocks:
+Per `env.step` (20 physics steps), 1/3/5 blocks, random actions:
 
-- mujoco-py 2.1: 1.1 / 1.6 / 2.1 ms.
-- Port (default, box-box emulation off): 2.2 / 2.4 / 2.7 ms.
-- Port with `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`: 4.4 / 6.7 / 9.0 ms.
-
-The emulation runs 2.1's box-box collider in Python on every physics step, which is
-where the time goes; its cost grows with the number of touching box pairs.
+- mujoco-py 2.1: 1.1 / 1.5 / 2.1 ms.
+- `native`: 1.5 / 1.8 / 2.0 ms. MuJoCo 4.1 itself takes about 60 µs per physics step on
+  this model (1.2 ms per env step with one block), whichever convex collider is used.
+  The rest is the mujoco-py API layer that the environment's Python code calls.
+- `standard`: 3.0 / 3.2 / 3.5 ms. The weld rows, contact margins and input updates are
+  restored in Python on every physics step.
+- `exact`: 5.4 / 7.7 / 9.9 ms. 2.1's box-box collider also runs in Python on every
+  physics step; its cost grows with the number of touching box pairs.

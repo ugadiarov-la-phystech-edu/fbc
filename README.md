@@ -26,26 +26,35 @@ mujoco-py, are not ported.
 How close the port is to mujoco-py 2.1, and what still differs, is measured by the test
 suite and summarised in [tests/PARITY.md](tests/PARITY.md).
 
-MuJoCo 2.1's box-box collider reported half the depth of face-to-face contacts (a bug
-fixed in 3.4.0), so its blocks sat twice as deep in the table and in each other, and it
-produced other contact points than later versions. By default the port does not
-reproduce this: blocks rest at the correct depth, a few tenths of a millimetre higher
-than in 2.1, and env steps are 2-3x faster. Set
-`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` in the environment when results must match
-mujoco-py 2.1 as closely as possible, for example to evaluate policies trained with it.
-Set it before starting Python: subprocesses inherit it. (Setting
-`fetch_block_construction.envs.robotics.mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH = True`
-in code works too, but only in that process, not in workers that re-import the module.)
+MuJoCo 4.1 simulates the environments a little differently from 2.1. Each simulation
+runs in one of three physics modes:
+
+- `native` (default): plain MuJoCo 4.1, the fastest. Scripted tasks still succeed, but
+  trajectories drift from 2.1's (the gripper's weld pulls differently, for example).
+- `standard`: MuJoCo 2.1's weld rows, contact margins, convex collider and in-place
+  input updates are restored on every physics step, but box-box contacts come from
+  MuJoCo 4.1. Blocks rest at the correct depth instead of 2.1's doubled one (a 2.1 bug
+  fixed in MuJoCo 3.4.0), a few tenths of a millimetre higher.
+- `exact`: `standard` plus MuJoCo 2.1's box-box collider. It is the closest to mujoco-py
+  2.1 and the slowest. Use it when results must match mujoco-py 2.1, for example to
+  evaluate policies trained with it.
+
+Choose with the environment variable `FBC_PHYSICS=native|standard|exact`, set before
+starting Python so that subprocesses inherit it, or per simulation with
+`MjSim(model, physics=...)`. Setting `mujoco_compat.PHYSICS` in code changes the default
+only in that process, not in workers that re-import the module.
+`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` still selects `exact`, with a deprecation warning.
+A model serves one of `native` or the 2.1 modes, because the convex collider is a flag
+of the model: load it again to simulate it in the other.
 
 ## Tests
 `pip install -e .[test]`, then `python -m pytest`. The goldens in `tests/golden/` were
 recorded with mujoco-py 2.1 (`tests/record_goldens.py`, run under the original code);
 `python tests/parity_report.py --keys` prints the measured differences. Tests that
 differ from 2.1 for a known reason are reported as expected failures, with the reason;
-which ones depends on `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH` (see
-`tests/fbc_testlib/tolerances.py`). `tests/test_boxbox_off_pinned.py` pins the default
-behaviour (emulation off) to the port's own recorded output, so its 13 tests fail when
-the emulation is turned on.
+which ones depends on the physics mode `FBC_PHYSICS` selects (see
+`tests/fbc_testlib/tolerances.py`). `tests/test_pinned.py` pins those probes to the
+port's own recorded output in that mode.
 
 ## Docker Build
 Building the Docker image is optional, but makes it much easier to continuously deploy to EC2, GCP, etc. The Docker image is designed to support `rlkit-relational`. The example scripts there will ask you to input the name of your Docker image.
