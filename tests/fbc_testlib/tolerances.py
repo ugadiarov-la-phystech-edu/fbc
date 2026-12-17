@@ -195,7 +195,7 @@ _MODE_REASONS = {"standard": "2.1's box-box contacts are not emulated: ",
 # Images are rasterised by the GPU, which rounds some pixels differently from run to run:
 # they may differ by 2 levels, as 2.1's own renders do (probes_render.REF_RGB_MAX).
 PINNED = Policy(Tol(atol=1e-6, rtol=1e-6), overrides=(
-    ("rgb*", Tol(atol=2)), ("image_observation", Tol(atol=2))))
+    ("*rgb*", Tol(atol=2)), ("*image_observation*", Tol(atol=2))))
 
 
 def mode_differences():
