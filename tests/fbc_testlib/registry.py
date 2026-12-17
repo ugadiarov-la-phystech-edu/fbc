@@ -18,12 +18,13 @@ class Probe:
     category: str
     fn: Callable[[], dict]
     compare: Optional[Callable] = None  # custom comparison: (actual_flat, golden_flat, policy) -> [KeyResult]
+    compare_pinned: Optional[Callable] = None  # the same against the port's own recording (pins)
 
 
-def register(name, category, fn, compare=None):
+def register(name, category, fn, compare=None, compare_pinned=None):
     if name in PROBES:
         raise ValueError(f"duplicate probe {name}")
-    PROBES[name] = Probe(name, category, fn, compare)
+    PROBES[name] = Probe(name, category, fn, compare, compare_pinned)
     return PROBES[name]
 
 

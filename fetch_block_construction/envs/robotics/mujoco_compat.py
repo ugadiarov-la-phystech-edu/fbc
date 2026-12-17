@@ -163,26 +163,25 @@ def _physics(physics):
 # first one, unless the model disables both. Those flags live in the model, so a model
 # serves one collider: the first simulation (or mj_step / mj_forward call) decides.
 _MUJOCO21_COLLIDER = int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD) | int(mujoco.mjtDisableBit.mjDSBL_MULTICCD)
-_COLLIDERS = {"native": "native", "standard": "mujoco21", "exact": "mujoco21"}
-_collider_of = weakref.WeakKeyDictionary()   # MjModel -> "native" or "mujoco21"
+_uses_mujoco21_collider = weakref.WeakKeyDictionary()   # MjModel -> bool
 _collider_lock = threading.Lock()
 
 
 def _claim(model, physics):
     """Set ``model`` up for ``physics``: MuJoCo 2.1's convex collider for standard and
     exact, the model's own for native. Refuses a model already set up for the other."""
-    collider = _COLLIDERS[physics]
+    mujoco21 = physics != "native"
+    if _uses_mujoco21_collider.get(model) is mujoco21:
+        return
     with _collider_lock:
-        held = _collider_of.get(model)
-        if held is None:
-            _collider_of[model] = collider
-            if collider == "mujoco21":
-                model.opt.disableflags |= _MUJOCO21_COLLIDER
-        elif held != collider:
+        held = _uses_mujoco21_collider.setdefault(model, mujoco21)
+        if held is not mujoco21:
             raise ValueError(
-                f"this model is set up for {'native' if held == 'native' else 'standard or exact'} "
-                f"physics, which collides convex pairs differently: load the model again for "
+                f"this model is set up for {'standard or exact' if held else 'native'} physics, "
+                f"which collides convex pairs differently: load the model again for "
                 f"{physics} physics")
+        if mujoco21:
+            model.opt.disableflags |= _MUJOCO21_COLLIDER
 
 
 _DSBL_CLAMPCTRL = int(mujoco.mjtDisableBit.mjDSBL_CLAMPCTRL)
@@ -257,20 +256,23 @@ _PHYSICS_FUNCTIONS = {
 }
 
 
+def _functions(model, physics):
+    """(physics, step, forward) for ``model`` in mode ``physics`` (None: ``PHYSICS``)."""
+    physics = _physics(physics)
+    _claim(model, physics)
+    return (physics, *_PHYSICS_FUNCTIONS[physics])
+
+
 def mj_forward(model, data, physics=None):
     """mj_forward on the raw ``model`` and ``data`` in physics mode ``physics`` (default
     ``PHYSICS``): plain MuJoCo for "native", MuJoCo 2.1's for "standard" and "exact"."""
-    physics = _physics(physics)
-    _claim(model, physics)
-    _PHYSICS_FUNCTIONS[physics][1](model, data)
+    _functions(model, physics)[2](model, data)
 
 
 def mj_step(model, data, physics=None):
     """mj_step on the raw ``model`` and ``data`` in physics mode ``physics`` (default
     ``PHYSICS``): plain MuJoCo for "native", MuJoCo 2.1's for "standard" and "exact"."""
-    physics = _physics(physics)
-    _claim(model, physics)
-    _PHYSICS_FUNCTIONS[physics][0](model, data)
+    _functions(model, physics)[1](model, data)
 
 
 # --------------------------------------------------------------------------------------
@@ -694,14 +696,11 @@ class MjSim:
 
     def __init__(self, model, data=None, nsubsteps=1, udd_callback=None, substep_callback=None,
                  userdata_names=None, render_callback=None, physics=None):
-        physics = _physics(physics)
         if userdata_names is not None:
             raise NotImplementedError("userdata_names is not supported by the mujoco compat layer")
         if isinstance(model, mujoco.MjModel):
             model = PyMjModel(model)
-        _claim(model._model, physics)
-        self._physics = physics
-        self._step_once, self._forward = _PHYSICS_FUNCTIONS[physics]
+        self._physics, self._step_once, self._forward = _functions(model._model, physics)
         self.model = model
         if data is None:
             data = mujoco.MjData(model._model)

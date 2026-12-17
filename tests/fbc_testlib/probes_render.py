@@ -82,11 +82,13 @@ DEPTH_ABS = 1e-3        # depth-buffer units (0..1, non-linear)
 SEG_BOUNDARY_PX = 1      # segmentation may differ only this close to an object boundary
 
 
-def _rgb_result(key, a, g):
+def _rgb_result(key, a, g, own_recording=backend.IS_REFERENCE):
+    """Images. Compared with the renderer's own recording (the reference's reruns, the
+    port's pins) they may differ only by rasterisation noise; else by RGB_* on average."""
     if a.shape != g.shape:
         return KeyResult(key, Tol(), False, np.inf, np.inf, f"shape {a.shape} != {g.shape}")
     diff = np.abs(a.astype(int) - g.astype(int))
-    if backend.IS_REFERENCE:
+    if own_recording:
         changed = float((diff.max(axis=-1) > 0).mean()) if diff.ndim == 3 else float((diff > 0).mean())
         ok = diff.max() <= REF_RGB_MAX and changed <= REF_RGB_CHANGED_FRACTION
         return KeyResult(key, Tol(atol=REF_RGB_MAX), ok, float(diff.max()), changed,
@@ -115,13 +117,27 @@ def _seg_result(key, a, g):
                      "" if ok else f"{off_edge} pixels differ away from object boundaries")
 
 
+def _is_image(key):
+    return key.startswith("rgb") or key == "image_observation"
+
+
+def compare_render_pinned(actual, golden, policy):
+    """Against the port's own recording: images within the renderer's run-to-run noise,
+    everything else with ``policy``."""
+    images = sorted(k for k in golden if _is_image(k) and k in actual)
+    rest = goldens.compare({k: v for k, v in actual.items() if k not in images},
+                           {k: v for k, v in golden.items() if k not in images}, policy)
+    return rest + [_rgb_result(k, np.asarray(actual[k]), golden[k], own_recording=True)
+                   for k in images]
+
+
 def compare_render(actual, golden, policy):
     results = []
     for key in sorted(golden):
         a, g = np.asarray(actual.get(key)), golden[key]
         if key not in actual:
             results.append(KeyResult(key, Tol(), False, np.inf, np.inf, "missing in actual"))
-        elif key.startswith("rgb") or key == "image_observation":
+        elif _is_image(key):
             results.append(_rgb_result(key, a, g))
         elif backend.IS_REFERENCE:
             results.append(goldens.compare_key(key, a, g, goldens.EXACT))
@@ -136,7 +152,11 @@ def compare_render(actual, golden, policy):
     return results
 
 
-register("render_env_n3_reset", CATEGORY, lambda: env_render(3, 0, 0), compare=compare_render)
-register("render_env_n2_moved", CATEGORY, lambda: env_render(2, 1, 8), compare=compare_render)
-register("render_sim_n3", CATEGORY, lambda: sim_render(3, 2), compare=compare_render)
-register("render_texture_modder", CATEGORY, lambda: texture_modder(2, 0), compare=compare_render)
+register("render_env_n3_reset", CATEGORY, lambda: env_render(3, 0, 0), compare=compare_render,
+         compare_pinned=compare_render_pinned)
+register("render_env_n2_moved", CATEGORY, lambda: env_render(2, 1, 8), compare=compare_render,
+         compare_pinned=compare_render_pinned)
+register("render_sim_n3", CATEGORY, lambda: sim_render(3, 2), compare=compare_render,
+         compare_pinned=compare_render_pinned)
+register("render_texture_modder", CATEGORY, lambda: texture_modder(2, 0), compare=compare_render,
+         compare_pinned=compare_render_pinned)

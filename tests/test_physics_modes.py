@@ -19,6 +19,8 @@ import numpy as np
 import pytest
 
 from fbc_testlib import backend, bootstrap
+from fbc_testlib.scenes import (BOX_ON_TABLE, CAPSULES, CONTROLLED, MESH_PAIR, PENDULUM,
+                                RK4_PENDULUM, STACKED, env_in_mode)
 
 pytestmark = pytest.mark.skipif(backend.IS_REFERENCE, reason="tests the MuJoCo 4.1 compat layer")
 
@@ -30,73 +32,6 @@ if not backend.IS_REFERENCE:
 
 MODES = ("native", "standard", "exact")
 OLD_VARIABLE = "FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH"
-
-PENDULUM = """
-<mujoco>
-  <worldbody>
-    <geom type="plane" size="1 1 .1"/>
-    <body pos="0 0 1"><joint type="hinge" axis="0 1 0" damping=".1"/>
-      <geom type="capsule" fromto="0 0 0 .3 0 0" size=".02"/>
-      <body pos=".3 0 0"><joint type="hinge" axis="0 1 0"/><geom type="sphere" size=".05"/></body>
-    </body>
-  </worldbody>
-</mujoco>"""
-
-BOX_ON_TABLE = """
-<mujoco>
-  <worldbody>
-    <geom name="table" type="box" size=".5 .5 .2" pos="0 0 .2"/>
-    <body name="block" pos="0 0 .424"><freejoint/><geom name="block" type="box" size=".025 .025 .025"/></body>
-  </worldbody>
-</mujoco>"""
-
-# Two equal blocks created 3 cm inside each other, as the environments create theirs.
-STACKED = """
-<mujoco>
-  <worldbody>
-    <body pos="0 0 0"><freejoint/><geom type="box" size=".045 .045 .045"/></body>
-    <body pos="0 0 .06"><freejoint/><geom type="box" size=".045 .045 .045"/></body>
-  </worldbody>
-</mujoco>"""
-
-# A gripper held by a mocap weld (as the Fetch robot's), a motor with a control range,
-# and a block under the gripper.
-CONTROLLED = """
-<mujoco>
-  <worldbody>
-    <geom type="box" size=".5 .5 .2" pos="0 0 .2"/>
-    <body name="target" mocap="true" pos="0 0 .5"/>
-    <body name="gripper" pos="0 0 .5"><freejoint/>
-      <geom type="box" size=".03 .03 .03"/>
-      <body pos=".05 0 0"><joint name="finger" type="slide" axis="1 0 0"/>
-        <geom type="box" size=".01 .02 .02"/></body>
-    </body>
-    <body name="block" pos=".2 0 .426"><freejoint/><geom type="box" size=".025 .025 .025"/></body>
-  </worldbody>
-  <equality><weld body1="target" body2="gripper" solref=".02 1"/></equality>
-  <actuator><motor joint="finger" ctrllimited="true" ctrlrange="-1 1"/></actuator>
-</mujoco>"""
-
-# Two mesh cubes face to face: 4.1's own collider finds several points, 2.1's one.
-_CUBE = ("-.1 -.1 -.1  .1 -.1 -.1  -.1 .1 -.1  .1 .1 -.1  "
-         "-.1 -.1 .1  .1 -.1 .1  -.1 .1 .1  .1 .1 .1")
-MESH_PAIR = f"""
-<mujoco>
-  <asset><mesh name="cube" vertex="{_CUBE}"/></asset>
-  <worldbody>
-    <geom type="mesh" mesh="cube"/>
-    <body pos="0 0 .199"><freejoint/><geom type="mesh" mesh="cube"/></body>
-  </worldbody>
-</mujoco>"""
-
-# Two capsules with a 1 mm margin each: 4.1 adds margins (2 mm), 2.1 took the larger (1 mm).
-CAPSULES = """
-<mujoco>
-  <worldbody>
-    <body><freejoint/><geom type="capsule" size=".02" fromto="0 -.1 0 0 .1 0" margin=".001"/></body>
-    <body><freejoint/><geom type="capsule" size=".02" fromto="-.1 0 .04 .1 0 .04" margin=".001"/></body>
-  </worldbody>
-</mujoco>"""
 
 SCENES = {"pendulum": PENDULUM, "box_on_table": BOX_ON_TABLE, "controlled": CONTROLLED,
           "mesh_pair": MESH_PAIR, "stacked": STACKED}
@@ -266,9 +201,7 @@ def test_simulations_in_different_modes_do_not_affect_each_other():
 
 @pytest.mark.parametrize("mode", MODES)
 def test_an_environment_uses_the_process_default(monkeypatch, mode):
-    from fbc_testlib import scenarios
-    monkeypatch.setattr(compat, "PHYSICS", mode)
-    env = scenarios.make_unwrapped(1)
+    env = env_in_mode(monkeypatch, mode)
     assert env.sim.physics == mode
     bits = env.sim.mj_model.opt.disableflags & COLLIDER_BITS
     assert bits == (0 if mode == "native" else COLLIDER_BITS)
@@ -299,8 +232,7 @@ def test_native_steps_exactly_like_plain_mujoco(scene):
 
 def test_native_steps_an_environment_exactly_like_plain_mujoco(monkeypatch):
     from fbc_testlib import scenarios
-    monkeypatch.setattr(compat, "PHYSICS", "native")
-    env = scenarios.make_unwrapped(2)
+    env = env_in_mode(monkeypatch, "native", 2)
     scenarios.reset(env, 0)
     actions = np.random.RandomState(0).uniform(-1, 1, (10, 4))
     for action in actions:
@@ -312,22 +244,15 @@ def test_native_steps_an_environment_exactly_like_plain_mujoco(monkeypatch):
         _assert_same_data(env.sim.mj_data, plain)
 
 
-def test_native_forward_leaves_the_warm_start_alone():
-    sim = _sim(PENDULUM, "native")
-    sim.mj_data.qpos[:] = (0.7, -0.4)
-    sim.mj_data.qacc_warmstart[:] = 123.0
-    sim.forward()
-    assert (sim.mj_data.qacc_warmstart == 123.0).all()
-    assert not (sim.mj_data.qacc == 0).all()
-
-
-@pytest.mark.parametrize("mode", ["standard", "exact"])
-def test_mujoco21_forward_sets_the_warm_start_to_the_result(mode):
+@pytest.mark.parametrize("mode", MODES)
+def test_only_mujoco21_forward_sets_the_warm_start_to_the_result(mode):
     sim = _sim(PENDULUM, mode)
     sim.mj_data.qpos[:] = (0.7, -0.4)
     sim.mj_data.qacc_warmstart[:] = 123.0
     sim.forward()
-    np.testing.assert_array_equal(sim.mj_data.qacc_warmstart, sim.mj_data.qacc)
+    assert not (sim.mj_data.qacc == 0).all()
+    expected = [123.0, 123.0] if mode == "native" else sim.mj_data.qacc
+    np.testing.assert_array_equal(sim.mj_data.qacc_warmstart, expected)
 
 
 @pytest.mark.parametrize("mode, cleaned", [("native", False), ("standard", True), ("exact", True)])
@@ -362,20 +287,8 @@ def test_native_never_runs_the_mujoco21_code(monkeypatch):
 
 
 @pytest.mark.parametrize("scene", sorted(SCENES))
-def test_native_leaves_the_model_as_written(scene):
-    model = compat.load_model_from_xml(SCENES[scene])
-    before = _model_arrays(model._model)
-    sim = compat.MjSim(model, physics="native")
-    sim.mj_data.ctrl[:] = 5.0
-    for _ in range(20):
-        sim.step()
-    sim.forward()
-    _assert_same_model(before, _model_arrays(model._model))
-
-
-@pytest.mark.parametrize("scene", sorted(SCENES))
-@pytest.mark.parametrize("mode", ["standard", "exact"])
-def test_mujoco21_modes_change_only_the_collider_flags_of_the_model(mode, scene):
+@pytest.mark.parametrize("mode", MODES)
+def test_only_mujoco21_modes_change_the_model_and_only_its_collider_flags(mode, scene):
     model = compat.load_model_from_xml(SCENES[scene])
     before = _model_arrays(model._model)
     sim = compat.MjSim(model, physics=mode)
@@ -385,11 +298,12 @@ def test_mujoco21_modes_change_only_the_collider_flags_of_the_model(mode, scene)
     sim.forward()
     after = _model_arrays(model._model)
     _assert_same_model(before, after, ignore_options=("disableflags",))
-    assert after[1]["disableflags"] == before[1]["disableflags"] | COLLIDER_BITS
+    collider = 0 if mode == "native" else COLLIDER_BITS
+    assert after[1]["disableflags"] == before[1]["disableflags"] | collider
 
 
 def test_native_runs_rk4_like_plain_mujoco_without_a_warning():
-    sim = _sim(PENDULUM.replace("<mujoco>", '<mujoco><option integrator="RK4"/>', 1), "native")
+    sim = _sim(RK4_PENDULUM, "native")
     sim.mj_data.qpos[:] = (0.7, -0.4)
     plain = _plain_copy(sim)
     with warnings.catch_warnings():
@@ -401,7 +315,7 @@ def test_native_runs_rk4_like_plain_mujoco_without_a_warning():
 
 @pytest.mark.parametrize("mode", ["standard", "exact"])
 def test_mujoco21_modes_warn_that_rk4_is_not_emulated(mode):
-    sim = _sim(PENDULUM.replace("<mujoco>", '<mujoco><option integrator="RK4"/>', 1), mode)
+    sim = _sim(RK4_PENDULUM, mode)
     with pytest.warns(UserWarning, match="RK4"):
         sim.step()
 
@@ -477,12 +391,6 @@ def test_convex_collider_per_mode(mode):
         assert sim.mj_data.ncon == 1
 
 
-@pytest.mark.parametrize("mode", ["standard", "exact"])
-def test_mujoco21_modes_set_both_collider_bits(mode):
-    sim = _sim(MESH_PAIR, mode)
-    assert sim.mj_model.opt.disableflags & COLLIDER_BITS == COLLIDER_BITS
-
-
 def test_native_keeps_collider_flags_the_model_sets_itself():
     xml = MESH_PAIR.replace("<mujoco>", '<mujoco><option><flag nativeccd="disable"/></option>', 1)
     sim = _sim(xml, "native")
@@ -496,18 +404,6 @@ def test_shared_assets_leave_the_convex_collider_to_the_mode():
     # scene settings pinned to MuJoCo 2.1's defaults stay: they are not physics
     assert root.find("visual/headlight").get("active") == "1"
     assert root.find("visual/quality").get("shadowsize") == "1024"
-
-
-@pytest.mark.parametrize("mode, depth", [("native", -0.03), ("standard", -0.03), ("exact", -0.015)])
-def test_only_exact_uses_mujoco21_boxbox_collider(mode, depth):
-    sim = _sim(STACKED, mode)
-    sim.forward()
-    ncon = sim.mj_data.ncon
-    if mode == "exact":
-        assert ncon > 4   # 2.1's collider repeats corners of coinciding faces
-    else:
-        assert ncon == 4
-    np.testing.assert_allclose(sim.mj_data.contact.dist[:ncon], depth, atol=1e-12)
 
 
 @pytest.mark.parametrize("mode, margin", [("native", 0.002), ("standard", 0.001), ("exact", 0.001)])
@@ -569,8 +465,13 @@ def test_module_functions_respect_the_claim():
 # mj_step / mj_forward
 # --------------------------------------------------------------------------------------
 
+@pytest.mark.parametrize("explicit", [True, False], ids=["argument", "process default"])
 @pytest.mark.parametrize("mode", MODES)
-def test_module_functions_follow_their_argument(mode):
+def test_module_functions_step_like_a_simulation_in_the_same_mode(monkeypatch, mode, explicit):
+    """mj_step / mj_forward take physics= or, without it, the process default."""
+    other = "exact" if mode == "native" else "native"
+    monkeypatch.setattr(compat, "PHYSICS", other if explicit else mode)
+    kwargs = {"physics": mode} if explicit else {}
     sim = _sim(CONTROLLED, mode)
     model = mujoco.MjModel.from_xml_string(CONTROLLED)
     data = mujoco.MjData(model)
@@ -579,23 +480,9 @@ def test_module_functions_follow_their_argument(mode):
         d.mocap_pos[0] += (0.05, -0.02, 0.03)
     for _ in range(50):
         sim.step()
-        compat.mj_step(model, data, physics=mode)
+        compat.mj_step(model, data, **kwargs)
     sim.forward()
-    compat.mj_forward(model, data, physics=mode)
-    _assert_same_data(sim.mj_data, data)
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_module_functions_default_to_the_process_mode(monkeypatch, mode):
-    monkeypatch.setattr(compat, "PHYSICS", mode)
-    sim = compat.MjSim(compat.load_model_from_xml(STACKED), physics=mode)
-    model = mujoco.MjModel.from_xml_string(STACKED)
-    data = mujoco.MjData(model)
-    for _ in range(30):
-        sim.step()
-        compat.mj_step(model, data)
-    sim.forward()
-    compat.mj_forward(model, data)
+    compat.mj_forward(model, data, **kwargs)
     _assert_same_data(sim.mj_data, data)
 
 

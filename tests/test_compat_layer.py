@@ -4,31 +4,13 @@ import numpy as np
 import pytest
 
 from fbc_testlib import backend
+from fbc_testlib.scenes import BOX_ON_TABLE, CAPSULES, PENDULUM, STACKED, env_in_mode
 
 pytestmark = pytest.mark.skipif(backend.IS_REFERENCE, reason="tests the MuJoCo 4.1 compat layer")
 
 if not backend.IS_REFERENCE:
     import mujoco
     from fetch_block_construction.envs.robotics import mujoco21_constraints, mujoco_compat as compat
-
-BOX_ON_TABLE = """
-<mujoco>
-  <worldbody>
-    <geom name="table" type="box" size=".5 .5 .2" pos="0 0 .2"/>
-    <body name="block" pos="0 0 .424"><freejoint/><geom name="block" type="box" size=".025 .025 .025"/></body>
-  </worldbody>
-</mujoco>"""
-
-PENDULUM = """
-<mujoco>
-  <worldbody>
-    <geom type="plane" size="1 1 .1"/>
-    <body pos="0 0 1"><joint type="hinge" axis="0 1 0" damping=".1"/>
-      <geom type="capsule" fromto="0 0 0 .3 0 0" size=".02"/>
-      <body pos=".3 0 0"><joint type="hinge" axis="0 1 0"/><geom type="sphere" size=".05"/></body>
-    </body>
-  </worldbody>
-</mujoco>"""
 
 
 def _settled(xml, physics, steps=200):
@@ -37,12 +19,6 @@ def _settled(xml, physics, steps=200):
     for _ in range(steps):
         compat.mj_step(model, data, physics=physics)
     return model, data
-
-
-def _env(monkeypatch, physics, num_blocks=1):
-    from fbc_testlib import scenarios
-    monkeypatch.setattr(compat, "PHYSICS", physics)
-    return scenarios.make_unwrapped(num_blocks)
 
 
 def test_split_step_equals_mj_step_when_nothing_is_patched():
@@ -84,19 +60,11 @@ def test_rows_for_restored_contacts_match_mujoco_for_the_same_depth():
         np.testing.assert_allclose(getattr(data, f)[:data.nefc], rebuilt[f], rtol=1e-6, err_msg=f)
 
 
-STACKED = """
-<mujoco>
-  <worldbody>
-    <body pos="0 0 0"><freejoint/><geom type="box" size=".045 .045 .045"/></body>
-    <body pos="0 0 .06"><freejoint/><geom type="box" size=".045 .045 .045"/></body>
-  </worldbody>
-</mujoco>"""
-
-
-@pytest.mark.parametrize("physics", ["exact", "standard"])
+@pytest.mark.parametrize("physics", ["exact", "standard", "native"])
 def test_coinciding_faces_repeat_corners_like_mujoco21(physics):
     """2.1's collider repeats corners of two equal blocks stacked into each other (which
-    ones depends on rounding: tests/fbc_testlib/probes_collision.py has 2.1's sets)."""
+    ones depends on rounding: tests/fbc_testlib/probes_collision.py has 2.1's sets), and
+    reports half their depth. Only exact physics uses it."""
     emulate = physics == "exact"
     model, data = _settled(STACKED, physics, steps=0)
     compat.mj_forward(model, data, physics=physics)
@@ -104,15 +72,6 @@ def test_coinciding_faces_repeat_corners_like_mujoco21(physics):
     assert len({tuple(p) for p in data.contact.pos[:data.ncon].round(12)}) == 4
     assert data.nefc == 4 * data.ncon   # condim 3, pyramidal: 4 rows per contact
     np.testing.assert_allclose(data.contact.dist[:data.ncon], -0.03 / (2 if emulate else 1), atol=1e-12)
-
-
-CAPSULES = """
-<mujoco>
-  <worldbody>
-    <body><freejoint/><geom type="capsule" size=".02" fromto="0 -.1 0 0 .1 0" margin=".001"/></body>
-    <body><freejoint/><geom type="capsule" size=".02" fromto="-.1 0 .04 .1 0 .04" margin=".001"/></body>
-  </worldbody>
-</mujoco>"""
 
 
 @pytest.mark.parametrize("physics", ["standard", "exact"])
@@ -185,7 +144,7 @@ def test_recollision_never_writes_the_simulated_model(monkeypatch):
 def test_weld_rows_regularised_with_the_translational_weight(monkeypatch):
     """Patching the weld rows steps exactly like a model whose welded bodies have their
     translational invweight0 as rotational weight too (where the patch changes nothing)."""
-    env = _env(monkeypatch, "standard")
+    env = env_in_mode(monkeypatch, "standard")
     model, start = env.sim.mj_model, env.sim.mj_data
 
     def run():
@@ -211,7 +170,7 @@ def test_weld_rows_regularised_with_the_translational_weight(monkeypatch):
 
 
 def test_weld_rows_use_the_plain_reference_acceleration(monkeypatch):
-    env = _env(monkeypatch, "standard")
+    env = env_in_mode(monkeypatch, "standard")
     env.step(np.array([0.5, -0.5, 0.3, 1.0]))   # moving gripper: non-zero weld velocity
     model, data = env.sim.mj_model, env.sim.mj_data
     compat.mj_forward(model, data, physics="standard")

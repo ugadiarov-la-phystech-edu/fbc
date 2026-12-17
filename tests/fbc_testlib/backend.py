@@ -5,6 +5,7 @@ probes read the raw ``mujoco.MjModel`` / ``mujoco.MjData`` behind ``env.sim``
 (``sim.mj_model`` / ``sim.mj_data``), so they do not rely on the compatibility
 layer they are meant to check.
 """
+import functools
 import sys
 
 import numpy as np
@@ -122,20 +123,23 @@ def set_full_state(sim, state):
 
 # One physics step / forward pass on the raw handles, bypassing MjSim (no warning
 # check). On the port these are the compat layer's, in the simulation's physics mode.
-def forward_raw(sim):
+def _raw_physics(sim):
+    """(mj_step, mj_forward) taking (model, data)."""
     if IS_REFERENCE:
-        _fn.mj_forward(*raw(sim))
-    else:
-        compat.mj_forward(*raw(sim), physics=sim.physics)
+        return _fn.mj_step, _fn.mj_forward
+    return (functools.partial(compat.mj_step, physics=sim.physics),
+            functools.partial(compat.mj_forward, physics=sim.physics))
+
+
+def forward_raw(sim):
+    _raw_physics(sim)[1](*raw(sim))
 
 
 def step_raw(sim, n=1):
     m, d = raw(sim)
+    step = _raw_physics(sim)[0]
     for _ in range(n):
-        if IS_REFERENCE:
-            _fn.mj_step(m, d)
-        else:
-            compat.mj_step(m, d, physics=sim.physics)
+        step(m, d)
 
 
 def inject_state(sim, state):

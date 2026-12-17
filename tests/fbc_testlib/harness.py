@@ -42,14 +42,16 @@ def check(name):
 def check_pinned(name):
     """Compare probe ``name`` with the port's own output recorded in the physics mode of
     this run. Every recorded value is compared as is (no outcome-level task or
-    observation comparison): a pin should catch any change."""
+    observation comparison): a pin should catch any change. Only images may vary as much
+    as the renderer varies between runs (the probe's ``compare_pinned``)."""
     import pytest
     from fbc_testlib import backend
     record = f"FBC_PHYSICS={backend.PHYSICS} python tests/record_goldens.py --pin"
     golden_name = goldens.pinned_name(backend.PHYSICS, name)
     if not goldens.exists(golden_name):
         pytest.fail(f"no pinned output for {name} in {backend.PHYSICS} physics: run {record}")
-    _, results = evaluate(name, golden_name, tolerances.PINNED, goldens.compare)
+    compare = registry.PROBES[name].compare_pinned or goldens.compare
+    _, results = evaluate(name, golden_name, tolerances.PINNED, compare)
     if not all(r.ok for r in results):
         hint = ("\nThe pinned output is valid for the machine and MuJoCo build that recorded it; "
                 "on another one, long contact runs can drift in the last bits. If nothing here "

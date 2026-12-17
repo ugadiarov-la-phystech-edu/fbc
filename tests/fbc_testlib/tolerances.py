@@ -64,7 +64,8 @@ PORT_POLICIES = {
 }
 
 # Probes whose 2.1 outcome the port does not reproduce, with the reason. Their tests
-# are expected to fail on the port (strict: an unexpected pass fails too).
+# are expected to fail on the port (strict: an unexpected pass fails too). Where the
+# physics mode of the run lists a probe itself (MODE_DIFFERENCES), its reason is used.
 KNOWN_PORT_DIFFERENCES = {}
 
 # Further differences per physics mode (FBC_PHYSICS); "exact" has none.
@@ -192,10 +193,9 @@ _MODE_REASONS = {"standard": "2.1's box-box contacts are not emulated: ",
 # so on the recording machine (apollinaris, mujoco 4.1.0) the output matches bit for bit;
 # the smallest change another mode makes is 1.7e-2. On another CPU or MuJoCo build long
 # contact runs may drift further than this tolerance: re-record there (see tests/PARITY.md).
-# Images are rasterised by the GPU, which rounds some pixels differently from run to run:
-# they may differ by 2 levels, as 2.1's own renders do (probes_render.REF_RGB_MAX).
-PINNED = Policy(Tol(atol=1e-6, rtol=1e-6), overrides=(
-    ("*rgb*", Tol(atol=2)), ("*image_observation*", Tol(atol=2))))
+# Images may differ as much as the renderer differs between runs
+# (probes_render.compare_render_pinned).
+PINNED = Policy(Tol(atol=1e-6, rtol=1e-6))
 
 
 def mode_differences():
@@ -207,11 +207,10 @@ def known_difference(name):
     """Why probe ``name`` is expected to differ from 2.1 in this run, or None."""
     if backend.IS_REFERENCE:
         return None
-    if name in KNOWN_PORT_DIFFERENCES:
-        return KNOWN_PORT_DIFFERENCES[name]
-    if name in mode_differences():
-        return _MODE_REASONS[backend.PHYSICS] + mode_differences()[name]
-    return None
+    differences = mode_differences()
+    if name in differences:   # a mode's own explanation comes first
+        return _MODE_REASONS[backend.PHYSICS] + differences[name]
+    return KNOWN_PORT_DIFFERENCES.get(name)
 
 
 def policy(category):
