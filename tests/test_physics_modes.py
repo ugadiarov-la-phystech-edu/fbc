@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import warnings
+import weakref
 import xml.etree.ElementTree as ElementTree
 
 import numpy as np
@@ -86,9 +87,7 @@ def _assert_same_model(before, after, ignore_options=()):
     ({"FBC_PHYSICS": "exact"}, "exact"),
     ({"FBC_PHYSICS": "STANDARD"}, "standard"),
     ({"FBC_PHYSICS": " Exact\n"}, "exact"),
-    ({OLD_VARIABLE: "0"}, "native"),
     ({OLD_VARIABLE: ""}, "native"),
-    ({OLD_VARIABLE: "off"}, "native"),
 ])
 def test_mode_from_the_environment(environ, mode):
     with warnings.catch_warnings():
@@ -106,6 +105,29 @@ def test_an_unknown_mode_in_the_environment_is_refused(value):
 def test_the_old_variable_still_selects_exact_with_a_warning(value):
     with pytest.warns(FutureWarning, match="FBC_PHYSICS=exact"):
         assert compat._default_physics({OLD_VARIABLE: value}) == "exact"
+
+
+@pytest.mark.parametrize("value", ["0", "off", " False "])
+def test_the_old_variable_turned_off_gives_native_with_a_warning(value):
+    """It used to select the old default, which is now standard physics."""
+    with pytest.warns(FutureWarning, match="FBC_PHYSICS=standard"):
+        assert compat._default_physics({OLD_VARIABLE: value}) == "native"
+
+
+@pytest.mark.parametrize("value, mode", [(True, "exact"), (False, "native")])
+def test_the_old_attribute_still_selects_the_mode_with_a_warning(monkeypatch, value, mode):
+    """``mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH = True`` was the documented way to
+    turn the emulation on in code. Like the old variable, False gives the default."""
+    monkeypatch.setattr(compat, "PHYSICS", "native")
+    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", value, raising=False)
+    with pytest.warns(FutureWarning, match="PHYSICS"):
+        assert compat.MjSim(compat.load_model_from_xml(PENDULUM)).physics == mode
+    model = mujoco.MjModel.from_xml_string(STACKED)
+    data = mujoco.MjData(model)
+    with pytest.warns(FutureWarning, match="PHYSICS"):
+        compat.mj_forward(model, data)
+    with pytest.warns(FutureWarning, match="PHYSICS"):
+        assert compat.MjSim(model).physics == mode   # the module call claimed it for the same collider
 
 
 def test_an_invalid_old_variable_is_refused():
@@ -427,6 +449,27 @@ def test_one_model_cannot_serve_both_colliders(first, second):
     compat.MjSim(model, physics=first)
     with pytest.raises(ValueError, match="load the model again"):
         compat.MjSim(model, physics=second)
+
+
+@pytest.mark.parametrize("mode", ["standard", "exact"])
+def test_the_collider_flags_are_set_before_the_claim_is_visible(monkeypatch, mode):
+    """Another thread that finds the claim must find the model ready: it does not wait."""
+    class Watch(weakref.WeakKeyDictionary):
+        def _check(self, model, mujoco21):
+            assert not mujoco21 or model.opt.disableflags & COLLIDER_BITS == COLLIDER_BITS
+
+        def __setitem__(self, model, mujoco21):
+            self._check(model, mujoco21)
+            super().__setitem__(model, mujoco21)
+
+        def setdefault(self, model, mujoco21=None):
+            self._check(model, mujoco21)
+            return super().setdefault(model, mujoco21)
+
+    watch = Watch()
+    monkeypatch.setattr(compat, "_uses_mujoco21_collider", watch)
+    sim = _sim(MESH_PAIR, mode)
+    assert watch.get(sim.mj_model) is True
 
 
 def test_the_claim_outlives_the_first_simulation():

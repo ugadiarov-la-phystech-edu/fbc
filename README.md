@@ -43,7 +43,9 @@ Choose with the environment variable `FBC_PHYSICS=native|standard|exact`, set be
 starting Python so that subprocesses inherit it, or per simulation with
 `MjSim(model, physics=...)`. Setting `mujoco_compat.PHYSICS` in code changes the default
 only in that process, not in workers that re-import the module.
-`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` still selects `exact`, with a deprecation warning.
+`FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1` and `mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH = True`,
+the switches these modes replace, still select `exact`, with a deprecation warning; turned
+off they give the new default, `native` (the previous default is `standard`).
 A model serves one of `native` or the 2.1 modes, because the convex collider is a flag
 of the model: load it again to simulate it in the other.
 

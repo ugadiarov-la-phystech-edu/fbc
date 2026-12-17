@@ -113,7 +113,8 @@ _WELD_AUTO_RELPOSE = 11
 #
 # The environment variable FBC_PHYSICS sets the process default, PHYSICS, which each
 # simulation takes when it is built (``MjSim(..., physics=...)`` overrides it).
-# FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1, the switch this replaces, still selects "exact".
+# FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1, the switch this replaces, still selects "exact", and
+# so does setting this module's EMULATE_MUJOCO21_BOXBOX_DEPTH = True (both deprecated).
 # Setting PHYSICS in code affects only this process: workers that import the module
 # afresh (spawn / forkserver, e.g. gym's AsyncVectorEnv on macOS) read the variable again.
 PHYSICS_MODES = ("native", "standard", "exact")
@@ -143,6 +144,10 @@ def _default_physics(environ):
     if _env_flag(_OLD_SWITCH, environ):
         warnings.warn(f"{_OLD_SWITCH}=1 is deprecated: set FBC_PHYSICS=exact instead", FutureWarning)
         return "exact"
+    if environ.get(_OLD_SWITCH, "").strip():
+        warnings.warn(f"{_OLD_SWITCH} is deprecated, and turned off it now gives the default, "
+                      f"native physics: set FBC_PHYSICS=standard for the previous default",
+                      FutureWarning)
     return "native"
 
 
@@ -152,6 +157,13 @@ PHYSICS = _default_physics(os.environ)
 def _physics(physics):
     """``physics``, or the process default for None."""
     if physics is None:
+        old = globals().get("EMULATE_MUJOCO21_BOXBOX_DEPTH")   # the replaced switch, if set
+        if old is not None:
+            warnings.warn("mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH is deprecated: set "
+                          "mujoco_compat.PHYSICS instead (\"exact\" for True; \"standard\" was "
+                          "the previous default)", FutureWarning, stacklevel=3)
+            if old:
+                return "exact"
         return PHYSICS
     if physics not in PHYSICS_MODES:
         raise ValueError(f"physics={physics!r}: expected one of {', '.join(PHYSICS_MODES)}")
@@ -174,14 +186,16 @@ def _claim(model, physics):
     if _uses_mujoco21_collider.get(model) is mujoco21:
         return
     with _collider_lock:
-        held = _uses_mujoco21_collider.setdefault(model, mujoco21)
-        if held is not mujoco21:
+        held = _uses_mujoco21_collider.get(model)
+        if held is None:
+            if mujoco21:   # before the claim is visible to the check above
+                model.opt.disableflags |= _MUJOCO21_COLLIDER
+            _uses_mujoco21_collider[model] = mujoco21
+        elif held is not mujoco21:
             raise ValueError(
                 f"this model is set up for {'standard or exact' if held else 'native'} physics, "
                 f"which collides convex pairs differently: load the model again for "
                 f"{physics} physics")
-        if mujoco21:
-            model.opt.disableflags |= _MUJOCO21_COLLIDER
 
 
 _DSBL_CLAMPCTRL = int(mujoco.mjtDisableBit.mjDSBL_CLAMPCTRL)
