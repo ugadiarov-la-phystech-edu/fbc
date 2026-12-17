@@ -1,4 +1,5 @@
-"""Port only: the compat layer's MuJoCo 2.1 emulation on small models of its own."""
+"""Port only: the compat layer's MuJoCo 2.1 emulation (``standard`` and ``exact`` physics)
+on small models of its own. Each test names the mode it checks."""
 import numpy as np
 import pytest
 
@@ -30,12 +31,18 @@ PENDULUM = """
 </mujoco>"""
 
 
-def _settled(xml, steps=200):
+def _settled(xml, physics, steps=200):
     model = mujoco.MjModel.from_xml_string(xml)
     data = mujoco.MjData(model)
     for _ in range(steps):
-        compat.mj_step(model, data)
+        compat.mj_step(model, data, physics=physics)
     return model, data
+
+
+def _env(monkeypatch, physics, num_blocks=1):
+    from fbc_testlib import scenarios
+    monkeypatch.setattr(compat, "PHYSICS", physics)
+    return scenarios.make_unwrapped(num_blocks)
 
 
 def test_split_step_equals_mj_step_when_nothing_is_patched():
@@ -44,32 +51,28 @@ def test_split_step_equals_mj_step_when_nothing_is_patched():
     a.qpos[:] = b.qpos[:] = (0.7, -0.4)
     for _ in range(300):
         mujoco.mj_step(model, a)
-        compat.mj_step(model, b)
+        compat.mj_step(model, b, physics="standard")
     assert np.array_equal(a.qpos, b.qpos) and np.array_equal(a.qvel, b.qvel)
 
 
-def test_resting_box_reports_half_depth_like_mujoco21(monkeypatch):
-    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", True)
-    model, data = _settled(BOX_ON_TABLE)
-    compat.mj_forward(model, data)
+def test_resting_box_reports_half_depth_like_mujoco21():
+    model, data = _settled(BOX_ON_TABLE, "exact")
+    compat.mj_forward(model, data, physics="exact")
     lowest = data.geom_xpos[1][2] - 0.025 - 0.4   # face-to-face: penetration of the block
     # 4 corners, and depending on rounding a 5th at the table's corner (as on 2.1)
     assert data.ncon in (4, 5)
     np.testing.assert_allclose(data.contact.dist[:data.ncon], 0.5 * lowest, rtol=0, atol=1e-9)
 
 
-def test_boxbox_emulation_switch(monkeypatch):
-    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", True)
-    on = _settled(BOX_ON_TABLE)[1].qpos[2]
-    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", False)
-    off = _settled(BOX_ON_TABLE)[1].qpos[2]
-    assert on < off   # half the reported depth: the block settles twice as deep
+def test_exact_settles_a_box_deeper_than_standard():
+    exact = _settled(BOX_ON_TABLE, "exact")[1].qpos[2]
+    standard = _settled(BOX_ON_TABLE, "standard")[1].qpos[2]
+    assert exact < standard   # half the reported depth: the block settles twice as deep
 
 
-def test_rows_for_restored_contacts_match_mujoco_for_the_same_depth(monkeypatch):
+def test_rows_for_restored_contacts_match_mujoco_for_the_same_depth():
     """Rows MuJoCo builds for the restored half depth equal its rows for a box at that depth."""
-    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", False)   # settle flat
-    model, data = _settled(BOX_ON_TABLE)
+    model, data = _settled(BOX_ON_TABLE, "standard")   # settle flat
     mujoco.mj_forward(model, data)
     assert mujoco21_constraints.restore_contacts(model, data)
     rebuilt = {f: getattr(data, f)[:data.nefc].copy() for f in ("efc_pos", "efc_KBIP", "efc_R", "efc_D", "efc_aref")}
@@ -90,13 +93,13 @@ STACKED = """
 </mujoco>"""
 
 
-@pytest.mark.parametrize("emulate", [True, False])
-def test_coinciding_faces_repeat_corners_like_mujoco21(monkeypatch, emulate):
+@pytest.mark.parametrize("physics", ["exact", "standard"])
+def test_coinciding_faces_repeat_corners_like_mujoco21(physics):
     """2.1's collider repeats corners of two equal blocks stacked into each other (which
     ones depends on rounding: tests/fbc_testlib/probes_collision.py has 2.1's sets)."""
-    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", emulate)
-    model, data = _settled(STACKED, steps=0)
-    compat.mj_forward(model, data)
+    emulate = physics == "exact"
+    model, data = _settled(STACKED, physics, steps=0)
+    compat.mj_forward(model, data, physics=physics)
     assert data.ncon > 4 if emulate else data.ncon == 4
     assert len({tuple(p) for p in data.contact.pos[:data.ncon].round(12)}) == 4
     assert data.nefc == 4 * data.ncon   # condim 3, pyramidal: 4 rows per contact
@@ -112,16 +115,15 @@ CAPSULES = """
 </mujoco>"""
 
 
-@pytest.mark.parametrize("emulate", [False, True])
+@pytest.mark.parametrize("physics", ["standard", "exact"])
 @pytest.mark.parametrize("gap, contacts", [(0.0015, 0), (0.0005, 1)])
-def test_contact_margin_is_the_larger_geom_margin_like_mujoco21(monkeypatch, emulate, gap, contacts):
+def test_contact_margin_is_the_larger_geom_margin_like_mujoco21(physics, gap, contacts):
     """4.1 adds the two margins (contacts from 2 mm here); 2.1 took the larger (1 mm)."""
-    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", emulate)
-    model, data = _settled(CAPSULES, steps=0)
+    model, data = _settled(CAPSULES, physics, steps=0)
     data.qpos[9] += gap    # the upper capsule's z: surfaces this far apart
     mujoco.mj_forward(model, data)
     assert data.ncon == 1 and data.contact.includemargin[0] == 0.002   # MuJoCo 4.1 alone
-    compat.mj_forward(model, data)
+    compat.mj_forward(model, data, physics=physics)
     assert data.ncon == contacts
     if contacts:
         np.testing.assert_allclose(data.contact.dist[0], gap)
@@ -143,8 +145,8 @@ CONVEX = """
 def test_convex_contacts_are_found_with_the_larger_margin_like_mujoco21(margins):
     """The libccd collider grows both shapes by half the pair's margin, so the margin moves
     contact points too: each pair's contacts equal those MuJoCo finds for 2.1's margin."""
-    model, data = _settled(CONVEX.format(*margins), steps=0)
-    compat.mj_forward(model, data)
+    model, data = _settled(CONVEX.format(*margins), "standard", steps=0)
+    compat.mj_forward(model, data, physics="standard")
     found = {}
     for i in range(data.ncon):
         found.setdefault(tuple(data.contact.geom[i]), []).append(data.contact[i])
@@ -153,6 +155,7 @@ def test_convex_contacts_are_found_with_the_larger_margin_like_mujoco21(margins)
         alone = mujoco.MjModel.from_xml_string(CONVEX.format(*margins))
         alone.geom_margin[:] = 0
         alone.geom_margin[g1] = max(margins[g1], margins[g2])   # the pair's sum is 2.1's margin
+        alone.opt.disableflags = model.opt.disableflags   # the same (2.1's) convex collider
         expect = mujoco.MjData(alone)
         mujoco.mj_forward(alone, expect)
         rows = [expect.contact[i] for i in range(expect.ncon) if tuple(expect.contact.geom[i]) == (g1, g2)]
@@ -165,7 +168,7 @@ def test_convex_contacts_are_found_with_the_larger_margin_like_mujoco21(margins)
 def test_recollision_never_writes_the_simulated_model(monkeypatch):
     """The second collision pass runs on a private copy, so other simulations sharing the
     model (in other threads too) never see its adjusted margins or collision bits."""
-    model, data = _settled(CONVEX.format(.001, .001, .001), steps=0)
+    model, data = _settled(CONVEX.format(.001, .001, .001), "standard", steps=0)
     before = [np.array(getattr(model, f)) for f in ("geom_margin", "geom_gap", "geom_contype", "body_contype")]
     calls = []
     real = mujoco.mj_collision
@@ -175,16 +178,14 @@ def test_recollision_never_writes_the_simulated_model(monkeypatch):
         calls.append((m is model, all(np.array_equal(a, b) for a, b in zip(after, before))))
         real(m, d)
     monkeypatch.setattr(mujoco, "mj_collision", watch)
-    compat.mj_forward(model, data)
+    compat.mj_forward(model, data, physics="standard")
     assert calls and all(not same and unchanged for same, unchanged in calls)
 
 
 def test_weld_rows_regularised_with_the_translational_weight(monkeypatch):
     """Patching the weld rows steps exactly like a model whose welded bodies have their
     translational invweight0 as rotational weight too (where the patch changes nothing)."""
-    from fbc_testlib import scenarios
-    monkeypatch.setattr(compat, "EMULATE_MUJOCO21_BOXBOX_DEPTH", False)
-    env = scenarios.make_unwrapped(1)
+    env = _env(monkeypatch, "standard")
     model, start = env.sim.mj_model, env.sim.mj_data
 
     def run():
@@ -192,7 +193,7 @@ def test_weld_rows_regularised_with_the_translational_weight(monkeypatch):
         for f in ("qpos", "qvel", "ctrl", "mocap_pos", "mocap_quat", "qacc_warmstart"):
             getattr(d, f)[:] = getattr(start, f)
         for _ in range(100):   # the gripper settles under its weld
-            compat.mj_step(model, d)
+            compat.mj_step(model, d, physics="standard")
         return d
 
     patched = run()
@@ -209,12 +210,11 @@ def test_weld_rows_regularised_with_the_translational_weight(monkeypatch):
     np.testing.assert_array_equal(patched.qvel, reweighted.qvel)
 
 
-def test_weld_rows_use_the_plain_reference_acceleration():
-    from fbc_testlib import scenarios
-    env = scenarios.make_unwrapped(1)
+def test_weld_rows_use_the_plain_reference_acceleration(monkeypatch):
+    env = _env(monkeypatch, "standard")
     env.step(np.array([0.5, -0.5, 0.3, 1.0]))   # moving gripper: non-zero weld velocity
     model, data = env.sim.mj_model, env.sim.mj_data
-    compat.mj_forward(model, data)
+    compat.mj_forward(model, data, physics="standard")
     rows = np.flatnonzero(model.eq_type[data.efc_id[:data.ne]] == mujoco.mjtEq.mjEQ_WELD)
     assert rows.size == 6
     k, b, imp = (data.efc_KBIP[rows, i] for i in range(3))
@@ -233,7 +233,7 @@ def test_texture_bitmap_is_a_view_of_the_rgb_channels(tmp_path):
   <texture name="rgba" type="2d" file="{tmp_path / 'rgba.png'}" nchannel="4"/>
   <texture name="sky" type="skybox" builtin="flat" rgb1="0 1 0" width="4" height="4"/>
 </asset></mujoco>""")
-    sim = compat.MjSim(model)
+    sim = compat.MjSim(model, physics="native")
     rgba = compat.Texture(sim.model, 0)
     assert (rgba.nchannel, rgba.type, rgba.bitmap.shape) == (4, "2d", (2, 4, 3))
     rgba.bitmap[...] = (1, 2, 3)

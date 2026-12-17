@@ -27,10 +27,10 @@ def flatten(obj, prefix=""):
     return {key: arr}
 
 
-def boxbox_off_name(name):
-    """Golden name of the port's own output for probe ``name``, recorded with the
-    box-box emulation off (pinned for regression tests)."""
-    return f"port_boxbox_off/{name}"
+def pinned_name(physics, name):
+    """Golden name of the port's own output for probe ``name`` in physics mode
+    ``physics`` (pinned for regression tests)."""
+    return f"port_{physics}/{name}"
 
 
 def path_for(name):

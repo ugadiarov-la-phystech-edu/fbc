@@ -32,7 +32,7 @@ def main():
     parser.add_argument("--depth", type=int, default=2)
     args = parser.parse_args()
     registry.load_all()
-    print(f"backend: {backend.BACKEND}, 2.1 box-box depth emulated: {backend.boxbox_depth_emulated()}")
+    print(f"backend: {backend.BACKEND}, physics: {backend.PHYSICS}")
     print(f"{'probe':<40} {'category':<16} {'status':<6} {'worst key':<44} {'max|diff|':>10}")
     totals = collections.Counter()
     for name, probe in registry.PROBES.items():

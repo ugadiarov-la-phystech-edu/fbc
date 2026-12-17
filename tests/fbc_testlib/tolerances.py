@@ -67,14 +67,14 @@ PORT_POLICIES = {
 # are expected to fail on the port (strict: an unexpected pass fails too).
 KNOWN_PORT_DIFFERENCES = {}
 
-# Further differences while mujoco_compat.EMULATE_MUJOCO21_BOXBOX_DEPTH is off (the
-# default; FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1 turns it on). MuJoCo 2.1's box-box
-# collider reported half the depth of face-to-face contacts, so its blocks sank twice as
-# deep into the table and into each other, and it made other contact points. Without the
-# emulation they rest at MuJoCo 4.1's correct depth, a few tenths of a millimetre higher,
-# and contacts push back harder. The numbers are the measured deviations (tolerances in
-# brackets).
-BOXBOX_DEPTH_DIFFERENCES = {
+# Further differences per physics mode (FBC_PHYSICS); "exact" has none.
+#
+# standard: MuJoCo 2.1's box-box collider reported half the depth of face-to-face
+# contacts, so its blocks sank twice as deep into the table and into each other, and it
+# made other contact points. With MuJoCo 4.1's collider they rest at the correct depth, a
+# few tenths of a millimetre higher, and contacts push back harder. The numbers are the
+# measured deviations (tolerances in brackets).
+_STANDARD = {
     "init_n1": "the block rests 0.19 mm higher, so height_offset, the sampled "
                "goals and the reset observation differ by 1.9e-4 m [1.5e-4]",
     "init_n2": "the blocks rest 0.26 mm higher, so height_offset, the sampled "
@@ -107,14 +107,21 @@ BOXBOX_DEPTH_DIFFERENCES = {
                         "corners, other edge-edge points (counts differ by up to 5)",
 }
 
+MODE_DIFFERENCES = {"standard": _STANDARD}
+_MODE_REASONS = {"standard": "2.1's box-box contacts are not emulated: "}
 
-# The same probes, pinned to the port's own output with the emulation off
-# (tests/golden/port_boxbox_off, recorded by ``record_goldens.py --pin-boxbox-off``).
-# The port is deterministic, so on the recording machine (apollinaris, mujoco 4.1.0) the
-# output matches bit for bit; the smallest change the emulation makes is 1.7e-2. On
-# another CPU or MuJoCo build long contact runs may drift further than this tolerance:
-# re-record there (see tests/PARITY.md).
-BOXBOX_OFF_PINNED = Policy(Tol(atol=1e-6, rtol=1e-6))
+
+# The same probes, pinned to the port's own output in that mode (tests/golden/port_<mode>,
+# recorded by ``FBC_PHYSICS=<mode> record_goldens.py --pin``). The port is deterministic,
+# so on the recording machine (apollinaris, mujoco 4.1.0) the output matches bit for bit;
+# the smallest change another mode makes is 1.7e-2. On another CPU or MuJoCo build long
+# contact runs may drift further than this tolerance: re-record there (see tests/PARITY.md).
+PINNED = Policy(Tol(atol=1e-6, rtol=1e-6))
+
+
+def mode_differences():
+    """Probes that differ from 2.1 in the physics mode of this run, with the reason."""
+    return MODE_DIFFERENCES.get(backend.PHYSICS, {})
 
 
 def known_difference(name):
@@ -123,8 +130,8 @@ def known_difference(name):
         return None
     if name in KNOWN_PORT_DIFFERENCES:
         return KNOWN_PORT_DIFFERENCES[name]
-    if name in BOXBOX_DEPTH_DIFFERENCES and not backend.boxbox_depth_emulated():
-        return "2.1's box-box contacts are not emulated: " + BOXBOX_DEPTH_DIFFERENCES[name]
+    if name in mode_differences():
+        return _MODE_REASONS[backend.PHYSICS] + mode_differences()[name]
     return None
 
 

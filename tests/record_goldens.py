@@ -1,4 +1,4 @@
-"""Record golden data: under the mujoco-py 2.1 reference, or with --pin-boxbox-off under the port.
+"""Record golden data: under the mujoco-py 2.1 reference, or with --pin under the port.
 
 Usage (on the machine with the reference environment)::
 
@@ -7,10 +7,10 @@ Usage (on the machine with the reference environment)::
 Inputs (simulator states that only the reference can produce) are generated first,
 then every probe is run and its output stored in ``tests/golden``.
 
-With ``--pin-boxbox-off`` it runs under the MuJoCo 4.1 port instead, with the box-box
-emulation off, and stores the output of the probes that then differ from 2.1
-(``tolerances.BOXBOX_DEPTH_DIFFERENCES``) in ``tests/golden/port_boxbox_off``, which
-``test_boxbox_off_pinned.py`` compares against.
+With ``--pin`` it runs under the MuJoCo 4.1 port instead, in the physics mode FBC_PHYSICS
+selects, and stores the output of the probes that differ from 2.1 in that mode
+(``tolerances.MODE_DIFFERENCES``) in ``tests/golden/port_<mode>``, which
+``test_pinned.py`` compares against.
 """
 import argparse
 import pathlib
@@ -34,20 +34,21 @@ def _record(items):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("filters", nargs="*", help="record only names containing one of these")
-    parser.add_argument("--pin-boxbox-off", action="store_true",
-                        help="record the port's own output with the box-box emulation off")
+    parser.add_argument("--pin", action="store_true",
+                        help="record the port's own output in the physics mode FBC_PHYSICS selects")
     args = parser.parse_args(argv)
     registry.load_all()
 
     def wanted(name):
         return not args.filters or any(f in name for f in args.filters)
 
-    if args.pin_boxbox_off:
-        if backend.boxbox_depth_emulated():
-            sys.exit("--pin-boxbox-off runs under the MuJoCo 4.1 port with "
-                     "FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH unset or 0")
-        _record((goldens.boxbox_off_name(name), registry.PROBES[name].fn)
-                for name in sorted(tolerances.BOXBOX_DEPTH_DIFFERENCES) if wanted(name))
+    if args.pin:
+        if backend.IS_REFERENCE:
+            sys.exit("--pin records the MuJoCo 4.1 port's own output: run it under the port")
+        if not tolerances.mode_differences():
+            sys.exit(f"nothing to pin: no probe differs from 2.1 in {backend.PHYSICS} physics")
+        _record((goldens.pinned_name(backend.PHYSICS, name), registry.PROBES[name].fn)
+                for name in sorted(tolerances.mode_differences()) if wanted(name))
         return
     if not backend.IS_REFERENCE:
         sys.exit("goldens can only be recorded under the mujoco-py 2.1 reference")

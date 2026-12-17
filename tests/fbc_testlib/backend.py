@@ -69,9 +69,14 @@ STATE_FIELDS = ("qpos", "qvel", "act", "ctrl", "mocap_pos", "mocap_quat",
                 "qacc_warmstart", "qfrc_applied", "xfrc_applied")
 
 
-def boxbox_depth_emulated():
-    """Whether the port reproduces 2.1's box-box contacts (always true on 2.1)."""
-    return IS_REFERENCE or compat.EMULATE_MUJOCO21_BOXBOX_DEPTH
+# The physics mode simulations are built with: "reference" under mujoco-py 2.1, else the
+# compat layer's process default ("native", "standard" or "exact"; FBC_PHYSICS sets it).
+if IS_REFERENCE:
+    PHYSICS = "reference"
+elif hasattr(compat, "PHYSICS"):
+    PHYSICS = compat.PHYSICS
+else:   # until the compat layer has physics modes: its box-box switch
+    PHYSICS = "exact" if compat.EMULATE_MUJOCO21_BOXBOX_DEPTH else "standard"
 
 
 def raw(sim):
