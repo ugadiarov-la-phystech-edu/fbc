@@ -20,8 +20,8 @@ through `fetch_block_construction/envs/robotics/mujoco_compat.py`, which also re
 MuJoCo 2.1 behaviour that later versions changed. It also provides the random-noise part
 of `mujoco_py.modder.TextureModder` (`mujoco_compat.TextureModder`). On Linux without a display, rendering
 uses EGL by default (set `MUJOCO_GL` to choose another backend). The unused
-`envs/robotics/hand` modules, which build on `gym.envs.robotics` and therefore on
-mujoco-py, are not ported.
+`envs/robotics/hand` modules, which built on `gym.envs.robotics` and therefore on
+mujoco-py, have been removed.
 
 How close the port is to mujoco-py 2.1, and what still differs, is measured by the test
 suite and summarised in [tests/PARITY.md](tests/PARITY.md).
@@ -57,14 +57,6 @@ differ from 2.1 for a known reason are reported as expected failures, with the r
 which ones depends on the physics mode `FBC_PHYSICS` selects (see
 `tests/fbc_testlib/tolerances.py`). `tests/test_pinned.py` pins those probes to the
 port's own recorded output in that mode.
-
-## Docker Build
-Building the Docker image is optional, but makes it much easier to continuously deploy to EC2, GCP, etc. The Docker image is designed to support `rlkit-relational`. The example scripts there will ask you to input the name of your Docker image.
-
-1. You need a mujoco license file. Move the text license into the root `fetch-block-construction` directory, and rename it as `mjkey.txt`
-2. From the project root, run: 
-`docker build -t <docker_username>/<image_name>:<image_tag> .`
-3. `docker push <docker_username>/<image_name>:<image_tag>`
 
 ### Credits
 Initial stack environment code based on

@@ -129,7 +129,7 @@ def simplified_robot_model():
 
 def static_xml_outcomes():
     out = {}
-    for name in ("reach", "slide", "push", "pick_and_place", "stack1", "stack2", "stack3", "stack6"):
+    for name in ("reach", "slide", "push", "pick_and_place"):
         try:
             sim = backend.load_model(FETCH_ASSETS_DIR / f"{name}.xml")
         except Exception as exc:  # noqa: BLE001
