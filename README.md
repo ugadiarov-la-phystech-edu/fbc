@@ -1,6 +1,8 @@
 # Fetch Block Construction
 Gym environments in which a Fetch robot arm arranges cubic blocks on a table into a goal
-configuration.
+configuration. This is a port of
+[maltemosbach/fetch-block-construction](https://github.com/maltemosbach/fetch-block-construction),
+which runs on mujoco-py 2.1, to MuJoCo 4.1.
 
 - 1 to 17 blocks, placed at random collision-free positions on the table at every reset.
 - A goal is a target position for every block.
