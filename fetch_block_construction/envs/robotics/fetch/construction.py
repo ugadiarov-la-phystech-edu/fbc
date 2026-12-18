@@ -21,20 +21,20 @@ class FetchBlockConstructionEnv(fetch_env.FetchEnv, gym_utils.EzPickle):
         self.stack_only = stack_only
         self.case = case
 
-        # Ensure we get the path separator correct on windows
-        # MODEL_XML_PATH = os.path.join('fetch', F'stack{self.num_blocks}.xml')
-
-        with tempfile.NamedTemporaryFile(mode='wt', dir=F"{os.path.dirname(os.path.dirname(os.path.realpath(__file__)))}/assets/fetch/", delete=False, suffix=".xml") as fp:
-            fp.write(generate_xml(self.num_blocks))
-            MODEL_XML_PATH = fp.name
-
-        fetch_env.FetchEnv.__init__(
-            self, MODEL_XML_PATH, has_object=True, block_gripper=False, n_substeps=20,
-            gripper_extra_height=0.2, target_in_the_air=True, target_offset=0.0,
-            obj_range=0.15, target_range=0.15, distance_threshold=0.05,
-            initial_qpos=initial_qpos, reward_type=reward_type, obs_type=obs_type, render_size=render_size)
-
-        os.remove(MODEL_XML_PATH)
+        # The generated scene includes the Fetch assets by relative path, so it is written
+        # next to them, and deleted once loaded, also when construction fails.
+        fd, MODEL_XML_PATH = tempfile.mkstemp(
+            suffix=".xml", dir=os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "fetch"))
+        try:
+            with os.fdopen(fd, 'wt') as fp:
+                fp.write(generate_xml(self.num_blocks))
+            fetch_env.FetchEnv.__init__(
+                self, MODEL_XML_PATH, has_object=True, block_gripper=False, n_substeps=20,
+                gripper_extra_height=0.2, target_in_the_air=True, target_offset=0.0,
+                obj_range=0.15, target_range=0.15, distance_threshold=0.05,
+                initial_qpos=initial_qpos, reward_type=reward_type, obs_type=obs_type, render_size=render_size)
+        finally:
+            os.remove(MODEL_XML_PATH)
 
         gym_utils.EzPickle.__init__(self, initial_qpos, num_blocks, reward_type, obs_type, render_size, stack_only)
         self.render_image_obs = False
