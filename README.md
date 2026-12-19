@@ -10,7 +10,7 @@ which runs on mujoco-py 2.1, to MuJoCo 4.1.
   choice among the three for each episode.
 
 ## Installation
-From the project root: `pip install -e .`
+From the project root: `pip install -e .` installs the package `fbc`.
 
 This installs `gym` 0.17.3, with its `obs, reward, done, info` step API, and `mujoco` 4.1.
 It is tested with Python 3.11.
@@ -18,7 +18,7 @@ It is tested with Python 3.11.
 This branch runs on the official MuJoCo Python bindings (`mujoco` 4.1) instead of
 mujoco-py 2.1; no MuJoCo binaries or licence key are needed. `env.sim` keeps the
 mujoco-py interface (`sim.model`, `sim.data.get_site_xpos(...)`, `sim.get_state()`, ...)
-through `fetch_block_construction/envs/robotics/mujoco_compat.py`, which also reproduces
+through `fbc/envs/robotics/mujoco_compat.py`, which also reproduces
 MuJoCo 2.1 behaviour that later versions changed. It also provides the random-noise part
 of `mujoco_py.modder.TextureModder` (`mujoco_compat.TextureModder`). On Linux without a display, rendering
 uses EGL by default (set `MUJOCO_GL` to choose another backend). The unused
@@ -54,7 +54,7 @@ of the model: load it again to simulate it in the other.
 ## Usage
 ```python
 import gym
-import fetch_block_construction  # registers the environments
+import fbc  # registers the environments
 
 env = gym.make("FetchBlockConstruction_3Blocks_SparseReward_DictstateObs_42Rendersize_TrueStackonly_SingletowerCase-v1")
 obs = env.reset()

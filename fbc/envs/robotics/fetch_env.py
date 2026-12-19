@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image
 
-from fetch_block_construction.envs.robotics import rotations, robot_env, utils
+from fbc.envs.robotics import rotations, robot_env, utils
 
 
 def goal_distance(goal_a, goal_b):

@@ -73,6 +73,6 @@ CAPSULES = """
 def env_in_mode(monkeypatch, physics, num_blocks=1):
     """A block-construction env (unwrapped) whose simulation runs in mode ``physics``."""
     from fbc_testlib import scenarios
-    from fetch_block_construction.envs.robotics import mujoco_compat
+    from fbc.envs.robotics import mujoco_compat
     monkeypatch.setattr(mujoco_compat, "PHYSICS", physics)
     return scenarios.make_unwrapped(num_blocks)

@@ -9,10 +9,10 @@ from fbc_testlib.registry import register
 from gym.envs.registration import registry as gym_registry
 from gym.utils import seeding
 
-from fetch_block_construction.envs.robotics import rotations, fetch_env
-from fetch_block_construction.envs.robotics.fetch import colors
-from fetch_block_construction.envs.robotics.fetch.xml import generate_xml
-from fetch_block_construction.envs.robotics.fetch.construction import FetchBlockConstructionEnv
+from fbc.envs.robotics import rotations, fetch_env
+from fbc.envs.robotics.fetch import colors
+from fbc.envs.robotics.fetch.xml import generate_xml
+from fbc.envs.robotics.fetch.construction import FetchBlockConstructionEnv
 
 CATEGORY = "pure"
 
@@ -41,7 +41,8 @@ def registration():
         "ids": np.array([s.id for s in specs]),
         "kwargs": np.array([json.dumps(s._kwargs, sort_keys=True) for s in specs]),
         "max_episode_steps": np.array([s.max_episode_steps for s in specs]),
-        "entry_points": np.array(sorted({s.entry_point for s in specs})),
+        # without the package name, which the port changed (fetch_block_construction -> fbc)
+        "entry_points": np.array(sorted({s.entry_point.split(".", 1)[1] for s in specs})),
         "count": np.array(len(specs)),
     }
 

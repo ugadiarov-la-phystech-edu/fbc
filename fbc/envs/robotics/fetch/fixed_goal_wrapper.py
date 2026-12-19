@@ -1,6 +1,6 @@
 import os
 from gym import utils
-from fetch_block_construction.envs.robotics import fetch_env
+from fbc.envs.robotics import fetch_env
 from gym.core import Wrapper
 import numpy as np
 

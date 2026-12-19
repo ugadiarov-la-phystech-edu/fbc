@@ -3,7 +3,7 @@ import numpy as np
 
 from fbc_testlib import backend, scenarios
 from fbc_testlib.registry import register
-from fetch_block_construction.envs.robotics import rotations
+from fbc.envs.robotics import rotations
 
 CATEGORY = "kinematics"
 NUM_BLOCKS = 3

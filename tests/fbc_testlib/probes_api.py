@@ -239,10 +239,10 @@ def pickling():
 
 
 def other_fetch_envs():
-    from fetch_block_construction.envs.robotics import (FetchReachEnv, FetchSlideEnv, FetchPushEnv,
+    from fbc.envs.robotics import (FetchReachEnv, FetchSlideEnv, FetchPushEnv,
                                                         FetchPickAndPlaceEnv, FetchReachFixedGoalEnv)
-    from fetch_block_construction.envs.robotics.fetch.pick_and_place import FetchPickAndPlaceFixedEnv
-    from fetch_block_construction.envs.robotics.fetch.fixed_goal_wrapper import FixedGoalWrapper
+    from fbc.envs.robotics.fetch.pick_and_place import FetchPickAndPlaceFixedEnv
+    from fbc.envs.robotics.fetch.fixed_goal_wrapper import FixedGoalWrapper
     out = {}
     for name, cls in (("push", FetchPushEnv), ("pick_and_place", FetchPickAndPlaceEnv),
                       ("pick_and_place_fixed", FetchPickAndPlaceFixedEnv)):

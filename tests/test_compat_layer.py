@@ -10,7 +10,7 @@ pytestmark = pytest.mark.skipif(backend.IS_REFERENCE, reason="tests the MuJoCo 4
 
 if not backend.IS_REFERENCE:
     import mujoco
-    from fetch_block_construction.envs.robotics import mujoco21_constraints, mujoco_compat as compat
+    from fbc.envs.robotics import mujoco21_constraints, mujoco_compat as compat
 
 
 def _settled(xml, physics, steps=200):

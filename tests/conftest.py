@@ -10,5 +10,5 @@ registry.load_all()
 
 def pytest_report_header(config):
     from fbc_testlib.bootstrap import PACKAGE_ROOT
-    return [f"fetch_block_construction under test: {PACKAGE_ROOT}",
+    return [f"fbc under test: {PACKAGE_ROOT}",
             f"simulator backend: {backend.BACKEND}"]

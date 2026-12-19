@@ -7,7 +7,7 @@ import numpy as np
 from fbc_testlib import backend, scenarios
 from fbc_testlib.bootstrap import FETCH_ASSETS_DIR
 from fbc_testlib.registry import register
-from fetch_block_construction.envs.robotics.fetch.xml import generate_xml
+from fbc.envs.robotics.fetch.xml import generate_xml
 
 CATEGORY = "model"
 
@@ -60,7 +60,7 @@ def _mesh_geom_aabb(sim):
     m, _ = backend.raw(sim)
     geom_type = np.array(m.geom_type)
     out = {}
-    from fetch_block_construction.envs.robotics import rotations
+    from fbc.envs.robotics import rotations
     for gid in np.nonzero(geom_type == backend.GEOM_MESH)[0]:
         mesh = int(m.geom_dataid[gid])
         adr, num = int(m.mesh_vertadr[mesh]), int(m.mesh_vertnum[mesh])

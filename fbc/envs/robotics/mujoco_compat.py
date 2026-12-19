@@ -40,7 +40,7 @@ if "MUJOCO_GL" not in os.environ and not os.environ.get("DISPLAY") and sys.platf
 
 import mujoco  # noqa: E402
 
-from fetch_block_construction.envs.robotics import mujoco21_constraints  # noqa: E402
+from fbc.envs.robotics import mujoco21_constraints  # noqa: E402
 
 __all__ = [
     "MujocoException", "const", "load_model_from_path", "load_model_from_xml", "MjSim",

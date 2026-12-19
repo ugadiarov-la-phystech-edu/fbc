@@ -4,7 +4,7 @@ import numpy as np
 from fbc_testlib import backend, goldens, scenarios
 from fbc_testlib.goldens import KeyResult, Tol
 from fbc_testlib.registry import register, register_inputs
-from fetch_block_construction.envs.robotics import rotations
+from fbc.envs.robotics import rotations
 
 # --------------------------------------------------------------------------------------
 # Construction and reset

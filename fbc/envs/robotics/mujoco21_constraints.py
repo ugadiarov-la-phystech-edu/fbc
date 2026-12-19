@@ -39,7 +39,7 @@ import weakref
 import mujoco
 import numpy as np
 
-from fetch_block_construction.envs.robotics import mujoco21_boxbox
+from fbc.envs.robotics import mujoco21_boxbox
 
 # Plain ints: pybind11 enums do not compare equal to numpy integer scalars.
 _BOX = int(mujoco.mjtGeom.mjGEOM_BOX)

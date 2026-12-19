@@ -2,7 +2,7 @@ import numpy as np
 
 from gym import error
 try:
-    from fetch_block_construction.envs.robotics import mujoco_compat
+    from fbc.envs.robotics import mujoco_compat
 except ImportError as e:
     raise error.DependencyNotInstalled("{}. (HINT: you need to install mujoco, e.g. `pip install mujoco`.)".format(e))
 

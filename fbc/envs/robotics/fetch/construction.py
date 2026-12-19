@@ -1,9 +1,9 @@
 import os
 from gym import utils as gym_utils
-from fetch_block_construction.envs.robotics import utils
-from fetch_block_construction.envs.robotics import fetch_env, rotations
+from fbc.envs.robotics import utils
+from fbc.envs.robotics import fetch_env, rotations
 import numpy as np
-from fetch_block_construction.envs.robotics import mujoco_compat
+from fbc.envs.robotics import mujoco_compat
 from .xml import generate_xml
 import tempfile
 

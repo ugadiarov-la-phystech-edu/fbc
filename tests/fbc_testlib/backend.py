@@ -11,7 +11,7 @@ import sys
 import numpy as np
 
 from fbc_testlib import bootstrap  # noqa: F401  (selects the package under test)
-import fetch_block_construction.envs.robotics.robot_env  # noqa: F401
+import fbc.envs.robotics.robot_env  # noqa: F401
 
 IS_REFERENCE = "mujoco_py" in sys.modules
 BACKEND = "mujoco_py" if IS_REFERENCE else "mujoco"
@@ -38,8 +38,8 @@ if IS_REFERENCE:
     _engine = _fn
 else:
     import mujoco
-    from fetch_block_construction.envs.robotics import mujoco_compat as compat
-    from fetch_block_construction.envs.robotics.mujoco_compat import MujocoException, TextureModder
+    from fbc.envs.robotics import mujoco_compat as compat
+    from fbc.envs.robotics.mujoco_compat import MujocoException, TextureModder
 
     _OBJ = {
         "body": mujoco.mjtObj.mjOBJ_BODY,

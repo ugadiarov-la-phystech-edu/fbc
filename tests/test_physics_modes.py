@@ -27,7 +27,7 @@ pytestmark = pytest.mark.skipif(backend.IS_REFERENCE, reason="tests the MuJoCo 4
 
 if not backend.IS_REFERENCE:
     import mujoco
-    from fetch_block_construction.envs.robotics import mujoco21_constraints, mujoco_compat as compat
+    from fbc.envs.robotics import mujoco21_constraints, mujoco_compat as compat
 
     COLLIDER_BITS = int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD) | int(mujoco.mjtDisableBit.mjDSBL_MULTICCD)
 
@@ -150,7 +150,7 @@ def test_fbc_physics_wins_over_the_old_variable(old):
 def test_a_new_process_reads_the_environment(environ, mode):
     env = {k: v for k, v in os.environ.items() if k not in ("FBC_PHYSICS", OLD_VARIABLE)}
     env.update(environ, PYTHONPATH=str(bootstrap.PACKAGE_ROOT))
-    code = "from fetch_block_construction.envs.robotics import mujoco_compat; print(mujoco_compat.PHYSICS)"
+    code = "from fbc.envs.robotics import mujoco_compat; print(mujoco_compat.PHYSICS)"
     done = subprocess.run([sys.executable, "-W", "ignore", "-c", code], env=env,
                           capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stderr
@@ -159,7 +159,7 @@ def test_a_new_process_reads_the_environment(environ, mode):
 
 def test_an_invalid_environment_stops_the_import():
     env = dict(os.environ, FBC_PHYSICS="fast", PYTHONPATH=str(bootstrap.PACKAGE_ROOT))
-    code = "from fetch_block_construction.envs.robotics import mujoco_compat"
+    code = "from fbc.envs.robotics import mujoco_compat"
     done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=300)
     assert done.returncode != 0 and "FBC_PHYSICS" in done.stderr
 

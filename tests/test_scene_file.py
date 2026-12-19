@@ -10,8 +10,8 @@ pytestmark = pytest.mark.skipif(
                                  "scene file behind when construction fails")
 
 if not backend.IS_REFERENCE:
-    from fetch_block_construction.envs.robotics import fetch_env
-    from fetch_block_construction.envs.robotics.fetch import construction
+    from fbc.envs.robotics import fetch_env
+    from fbc.envs.robotics.fetch import construction
 
 
 class Sentinel(Exception):

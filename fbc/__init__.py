@@ -31,7 +31,7 @@ for num_blocks in range(1, 25):
 
                         register(
                             id='FetchBlockConstruction_{}Blocks_{}Reward_{}Obs_{}Rendersize_{}Stackonly_{}Case-v1'.format(*[kwarg.title() if isinstance(kwarg, str) else kwarg for kwarg in [num_blocks, reward_type, obs_type, render_size, stack_only, case]]),
-                            entry_point='fetch_block_construction.envs.robotics:FetchBlockConstructionEnv',
+                            entry_point='fbc.envs.robotics:FetchBlockConstructionEnv',
                             kwargs=kwargs,
                             max_episode_steps=50 * num_blocks,
                         )
