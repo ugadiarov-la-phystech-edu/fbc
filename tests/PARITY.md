@@ -15,11 +15,11 @@ Each simulation runs in one of three physics modes. The environment variable
 
 | Mode | What it restores of MuJoCo 2.1 | env.step, 1/3/5 blocks |
 |---|---|---|
-| `native` (default) | nothing: plain MuJoCo 4.1 | 1.5 / 1.8 / 2.0 ms |
-| `standard` | everything in the table below except the box-box collider | 3.0 / 3.2 / 3.5 ms |
-| `exact` | everything in the table below | 5.4 / 7.7 / 9.9 ms |
+| `native` (default) | nothing: plain MuJoCo 4.1 | 0.70 / 0.94 / 1.19 ms |
+| `standard` | everything in the table below except the box-box collider | 2.09 / 2.35 / 2.65 ms |
+| `exact` | everything in the table below | 4.44 / 6.88 / 9.14 ms |
 
-mujoco-py 2.1 takes 1.1 / 1.5 / 2.1 ms. `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`, the
+mujoco-py 2.1 takes 1.08 / 1.52 / 2.04 ms. `FBC_EMULATE_MUJOCO21_BOXBOX_DEPTH=1`, the
 switch these modes replace, still selects `exact` (with a deprecation warning). The test
 suite runs in the mode `FBC_PHYSICS` selects. Each mode has its own expected failures,
 listed in the sections below, and `exact` has none.
@@ -158,13 +158,19 @@ nothing in this package changed. After confirming that, re-record them there.
 
 ## Speed
 
-Per `env.step` (20 physics steps), 1/3/5 blocks, random actions:
+Per `env.step` (20 physics steps), 1/3/5 blocks, random actions, on apollinaris (AMD
+Ryzen 5 4600H), median of three rounds that ran the four engines in turn:
 
-- mujoco-py 2.1: 1.1 / 1.5 / 2.1 ms.
-- `native`: 1.5 / 1.8 / 2.0 ms. MuJoCo 4.1 itself takes about 60 µs per physics step on
-  this model (1.2 ms per env step with one block), whichever convex collider is used.
-  The rest is the mujoco-py API layer that the environment's Python code calls.
-- `standard`: 3.0 / 3.2 / 3.5 ms. The weld rows, contact margins and input updates are
+- mujoco-py 2.1: 1.08 / 1.52 / 2.04 ms.
+- `native`: 0.70 / 0.94 / 1.19 ms, 1.5-1.7x faster than mujoco-py 2.1. MuJoCo 4.1's own
+  physics steps take about two thirds of that (30-40 µs each in these episodes,
+  whichever convex collider is used); the rest is the environment's Python code and the
+  mujoco-py API layer it calls.
+- `standard`: 2.09 / 2.35 / 2.65 ms. The weld rows, contact margins and input updates are
   restored in Python on every physics step.
-- `exact`: 5.4 / 7.7 / 9.9 ms. 2.1's box-box collider also runs in Python on every
+- `exact`: 4.44 / 6.88 / 9.14 ms. 2.1's box-box collider also runs in Python on every
   physics step; its cost grows with the number of touching box pairs.
+
+Absolute times depend on the machine's state: in one of the rounds every `native`
+measurement was about 1.5x slower, close to what an earlier measurement gave for all three
+modes. Times measured side by side compare reliably.
